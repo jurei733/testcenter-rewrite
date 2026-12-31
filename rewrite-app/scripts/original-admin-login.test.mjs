@@ -1,58 +1,41 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import ts from "typescript";
+import "@angular/compiler";
+import {Injector, runInInjectionContext} from "@angular/core";
+import {ActivatedRoute, Router} from "@angular/router";
+import {loadWebModule} from "./test-web-module.mjs";
 
-const moduleUrl = code => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-const angular = moduleUrl(`
-  export const Component = () => target => target, Input = () => () => {};
-  export const inject = token => globalThis.__originalAdminLoginHost[token.name];
-  export const signal = initial => { let value = initial; const read = () => value;
-    read.set = next => { value = next; }; return read; };
-`);
-const forms = moduleUrl(`
-  export const ReactiveFormsModule = {};
-  export const Validators = { required: value => value !== '', minLength: length => value => value.length >= length };
-  export class FormControl {
-    constructor(value, options) { this.value = value; this.validators = options.validators; }
-    setValue(value) { this.value = value; }
-    get invalid() { return this.validators.some(validate => !validate(this.value)); }
-  }
-  export class FormGroup {
-    constructor(controls) { this.controls = controls; }
-    get invalid() { return Object.values(this.controls).some(control => control.invalid); }
-    getRawValue() { return Object.fromEntries(Object.entries(this.controls).map(([key,control]) => [key,control.value])); }
-    reset(values) { for(const [key,value] of Object.entries(values)) this.controls[key].setValue(value); }
-  }
-`);
-const ui = moduleUrl(`export const MatButton = {}, MatCardModule = {}, MatFormField = {}, MatLabel = {}, MatInput = {}, RouterLink = {};
-  export class ApplicationSettingsService {}
-  export class OpsViewFacade {} export class RewriteAppApiService {} export class OriginalEntrySurfaceStylesComponent {} export class OriginalLoginNoticeComponent {}`);
-const file = new URL("../apps/web/src/app/original-admin-login.component.ts", import.meta.url);
-const code = ts.transpileModule(readFileSync(file,"utf8"), { compilerOptions: {
-  target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, experimentalDecorators: true
-} }).outputText.replace('"@angular/core"',JSON.stringify(angular)).replace('"@angular/forms"',JSON.stringify(forms))
-  .replace(/"(?:@angular\/material\/[^"\n]+|@angular\/router|\.\/application-settings\.service|\.\/ops-view.facade|\.\/rewrite-app-api.service|\.\/original-entry-surface-styles.component|\.\/original-login-notice.component)"/gu,JSON.stringify(ui));
-const { OriginalAdminLoginComponent } = await import(moduleUrl(code));
+const web = new URL("../apps/web/src/app/", import.meta.url);
+const {OriginalAdminLoginComponent} = await loadWebModule(web, "original-admin-login.component");
+const {OpsViewComponent} = await loadWebModule(web, "ops-view.component");
+const {OpsViewFacade} = await loadWebModule(web, "ops-view.facade");
+const {RewriteAppViewStateService} = await loadWebModule(web, "rewrite-app-view-state.service");
+const {ApplicationSettingsService} = await loadWebModule(web, "application-settings.service");
+const {RewriteAppApiService} = await loadWebModule(web, "rewrite-app-api.service");
+
 const deferred = () => { let resolve,reject; const promise = new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject}; };
 const withLogin = async action => {
-  const previous = globalThis.__originalAdminLoginHost;
-  const view = { ops:{adminUsername:"",adminPassword:""},proofOfWorkBusy:false };
+  const view = {ops: {adminUsername: "", adminPassword: ""}, proofOfWorkBusy: false};
   const titleCalls = [];
-  globalThis.__originalAdminLoginHost = {
-    OpsViewFacade:view,
-    RewriteAppApiService:{isApiError:e=>typeof e?.error==="string"},
-    ApplicationSettingsService:{
+  const router = {};
+  const route = {snapshot: {queryParamMap: new Map()}};
+  const injector = Injector.create({providers: [
+    {provide: OpsViewFacade, useValue: view},
+    {provide: ActivatedRoute, useValue: route},
+    {provide: Router, useValue: router},
+    {provide: RewriteAppApiService, useValue: {isApiError: e => typeof e?.error === "string"}},
+    {provide: ApplicationSettingsService, useValue: {
       claimTabSubtitle(title) {
-        titleCalls.push(["claim",title]);
-        return () => titleCalls.push(["release",title]);
+        titleCalls.push(["claim", title]);
+        return () => titleCalls.push(["release", title]);
       }
-    }
-  };
-  const component = new OriginalAdminLoginComponent();
+    }}
+  ]});
+  const component = runInInjectionContext(injector, () => new OriginalAdminLoginComponent());
+  const host = runInInjectionContext(injector, () => new OpsViewComponent());
   const fill = (name="owned.admin",pw="owned-private-password") => component.form.reset({name,pw});
-  try { await action({component,view,fill,titleCalls}); }
-  finally { component.ngOnDestroy(); if(previous===undefined)delete globalThis.__originalAdminLoginHost;else globalThis.__originalAdminLoginHost=previous; }
+  try { await action({component, view, fill, titleCalls, host, router, route}); }
+  finally { if (!component.destroyed) component.ngOnDestroy(); injector.destroy(); }
   return titleCalls;
 };
 
@@ -129,33 +112,113 @@ test("a destroyed login clears its secret immediately and cannot erase a replace
   });
 });
 
-// Execute the actual wrapper methods without importing their unrelated list,
-// export and asset-editor dependencies into this focused controller test.
-const readMethod = (file, className, methodName) => {
-  const source = ts.createSourceFile(file, readFileSync(new URL(`../apps/web/src/app/${file}.ts`,import.meta.url),"utf8"), ts.ScriptTarget.ES2022,true);
-  const declaration = source.statements.find(node => ts.isClassDeclaration(node) && node.name?.text===className);
-  const method = declaration?.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(source)===methodName);
-  assert.ok(method,`Actual ${className}.${methodName} must exist.`);return method.getText(source);
-};
-const facadeModule = ts.transpileModule(`
-  export class ActualSignInWrapper { ${readMethod("ops-view.facade","OpsViewFacade","signInFromOriginalInterface")} }
-  export class ActualActionWrapper { ${readMethod("rewrite-app-view-state.service","RewriteAppViewStateService","runActionAsync")} }
-`,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-const { ActualSignInWrapper, ActualActionWrapper } = await import(moduleUrl(facadeModule));
-
-test("the actual Original facade preserves structured auth failures without reading protected assets",async()=>{
-  const wrapper=new ActualSignInWrapper(), action=new ActualActionWrapper();let versions=0,batches=0,assets=0;
-  const uiState={renderVersion:{update(){versions++;}}};wrapper.uiState=uiState;action.uiState=uiState;
-  wrapper.viewState=action;wrapper.clearAdminBatches=()=>{batches++;};wrapper.loadApplicationAssetsIfAllowed=async()=>{assets++;};
-  const failure={error:"admin_username_required",statusCode:400};wrapper.opsService={signInAdmin:async()=>{throw failure;}};
-  await assert.rejects(wrapper.signInFromOriginalInterface(),error=>error===failure);
-  assert.equal(batches,1);assert.equal(assets,0);assert.equal(versions,1);
+test("successful credentials keep the real form busy until the requested page is active", async () => {
+  await withLogin(async ({component, fill, view, host, router, route}) => {
+    const started = deferred(), navigation = deferred();
+    let attempts = 0;
+    view.signInFromOriginalInterface = async () => {
+      attempts++;
+      view.canUseAdminSession = true;
+    };
+    route.snapshot.queryParamMap.set("returnUrl", "/workspace");
+    router.navigateByUrl = async (path, options) => {
+      started.resolve({path, options});
+      return navigation.promise;
+    };
+    component.authenticate = host.authenticateOriginal;
+    fill();
+    const first = component.submit();
+    assert.deepEqual(await started.promise, {path: "/workspace", options: {replaceUrl: true}});
+    assert.equal(component.busy(), true);
+    assert.equal(host.signingIn(), true);
+    await component.submit();
+    assert.equal(attempts, 1);
+    navigation.resolve(true);
+    await first;
+    assert.equal(component.busy(), false);
+    assert.equal(host.signingIn(), false);
+    assert.equal(view.ops.adminPassword, "");
+  });
 });
-test("the actual Original facade retains acknowledged authorization when the following asset read fails",async()=>{
-  const wrapper=new ActualSignInWrapper(), action=new ActualActionWrapper();let signedIn=false,versions=0,assets=0;
-  const uiState={renderVersion:{update(){versions++;}}};wrapper.uiState=uiState;action.uiState=uiState;
-  wrapper.viewState=action;wrapper.clearAdminBatches=()=>{};
-  wrapper.opsService={signInAdmin:async()=>{signedIn=true;}};
-  wrapper.loadApplicationAssetsIfAllowed=async()=>{assert.equal(signedIn,true);assets++;throw Error("Owned post-auth read failure");};
-  await wrapper.signInFromOriginalInterface();assert.equal(signedIn,true);assert.equal(assets,1);assert.equal(versions,2);
+
+const adminRoute = [["/operator-start"], {queryParams: {ui: "original"}, replaceUrl: true}];
+for (const [label, session, returnUrl, destination] of [
+  ["missing session", {canUseAdminSession: false}, "/content", null],
+  ["monitor", {isMonitorOnlySession: true}, "", ["/native-start/starter", {replaceUrl: true}]],
+  ["required password change", {requiresOriginalWorkspacePasswordChange: true}, "/workspace", adminRoute],
+  ["non-local target", {}, "//elsewhere.invalid", adminRoute],
+  ["default", {}, "", adminRoute]
+]) {
+  test("the Original admin host keeps the login destination for " + label, async () => {
+    await withLogin(async ({component, fill, view, host, router, route}) => {
+      const visits = [];
+      view.signInFromOriginalInterface = async () => Object.assign(view, {canUseAdminSession: true}, session);
+      route.snapshot.queryParamMap.set("returnUrl", returnUrl);
+      router.navigateByUrl = router.navigate = async (...args) => { visits.push(args); return true; };
+      component.authenticate = host.authenticateOriginal;
+      fill();
+      await component.submit();
+      assert.equal(component.problem(), "");
+      assert.deepEqual(visits, destination ? [destination] : []);
+      assert.equal(host.signingIn(), false);
+      assert.equal(component.busy(), false);
+    });
+  });
+}
+
+function adminFacade() {
+  const view = Object.create(OpsViewFacade.prototype);
+  const actions = Object.create(RewriteAppViewStateService.prototype);
+  const calls = [];
+  const uiState = {renderVersion: {update: increment => {
+    assert.equal(increment(6), 7);
+    calls.push("render");
+  }}};
+  view.uiState = actions.uiState = uiState;
+  view.viewState = actions;
+  view.clearAdminBatches = () => calls.push("clear");
+  view.opsService = {signInAdmin: async () => { calls.push("sign-in"); }};
+  view.loadApplicationAssetsIfAllowed = async () => { calls.push("assets"); };
+  return {view, calls};
+}
+
+test("the actual Original facade preserves structured auth failures without reading protected assets", async () => {
+  const {view, calls} = adminFacade();
+  const failure = {error: "admin_username_required", statusCode: 400};
+  view.opsService.signInAdmin = async () => { calls.push("sign-in"); throw failure; };
+  await assert.rejects(view.signInFromOriginalInterface(), error => error === failure);
+  assert.deepEqual(calls, ["clear", "sign-in", "render"]);
+});
+
+test("the actual Original facade retains acknowledged authorization when the following asset read fails", async () => {
+  const {view, calls} = adminFacade();
+  let signedIn = false;
+  view.opsService.signInAdmin = async () => { calls.push("sign-in"); signedIn = true; };
+  view.loadApplicationAssetsIfAllowed = async () => {
+    assert.equal(signedIn, true);
+    calls.push("assets");
+    throw Error("Owned post-auth read failure");
+  };
+  await view.signInFromOriginalInterface();
+  assert.equal(signedIn, true);
+  assert.deepEqual(calls, ["clear", "sign-in", "assets", "render", "render"]);
+});
+
+test("three spaces reach credential validation and a failed session never navigates", async () => {
+  await withLogin(async ({component, fill, view, host}) => {
+    const {view: facade, calls} = adminFacade();
+    facade.opsService.signInAdmin = async () => {
+      calls.push("sign-in");
+      assert.equal(view.ops.adminUsername, "   ");
+      throw {error: "admin_username_required", statusCode: 400};
+    };
+    view.signInFromOriginalInterface = () => facade.signInFromOriginalInterface();
+    component.authenticate = host.authenticateOriginal;
+    fill("   ");
+    await component.submit();
+    assert.equal(component.problemCode(), 400);
+    assert.deepEqual(calls, ["clear", "sign-in", "render"]);
+    assert.equal(host.signingIn(), false);
+    assert.equal(view.ops.adminPassword, "");
+  });
 });
