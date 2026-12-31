@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {Client} from 'pg';
+
+// The test server and the export use the same domain projection. Check the
+// stored record independently, before the next login can write anything.
+async function readRecord({sqliteFile, postgresUrl}, id, name) {
+  const sql = 'SELECT u.unit_json FROM original_native_units u JOIN original_test_numbers t ' +
+    'ON t.test_run_id = u.test_run_id WHERE t.test_number = $1 AND u.unit_name = $2';
+  if (postgresUrl) {
+    const client = new Client({connectionString: postgresUrl});
+    await client.connect();
+    try {return (await client.query(sql, [id, name])).rows;}
+    finally {await client.end();}
+  }
+  const database = new DatabaseSync(sqliteFile, {readOnly: true});
+  try {return database.prepare(sql).all({$1: id, $2: name});}
+  finally {database.close();}
+}
+
+export async function checkStoredResponse(fixture, id, first, parts, expected) {
+  const rows = await readRecord(fixture, id, first);
+  assert.equal(rows.length, 1, 'Expected one stored first Unit');
+  const unit = JSON.parse(rows[0].unit_json);
+  assert.equal(unit.unitName, first);
+  const byId = Object.fromEntries(unit.parts.map(part => [part.id, part.content]));
+  assert.equal(Object.keys(byId).length, unit.parts.length);
+  if (expected) assert.deepEqual(byId, parts, 'Stored answer differs from CSV and JSON');
+  else assert.ok(!byId.answers?.includes('VALUE_CHANGED'));
+}
+
+export async function checkReopenedPlayer(page, field, expected) {
+  await page.waitForURL(/\/native-test\/\d+\/u\/[12]$/);
+  const frame = page.frameLocator('iframe.unitHost');
+  if (page.url().endsWith('/u/2')) {
+    await frame.locator('input[name="var1"]').waitFor({state: 'visible'});
+    await page.locator('[data-cy="unit-navigation-backward"]').click();
+    await page.waitForURL(/\/u\/1$/);
+  }
+  await frame.locator('[data-cy="legend-about"]').waitFor();
+  assert.equal(await frame.locator(field).inputValue(), expected ?? '', 'Player content after fresh login');
+}

@@ -123,7 +123,7 @@ async function runOwnedNativeParticipantBrowser({scenario, seed, run, nativeWebS
       channel: browserName === 'chromium' ? process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined : undefined,
       headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
     await run({browser, base, password, output, read, storageKind: storeEnvironment.FIRST_SLICE_STORE,
-      ...(postgresUrl ? {} : {sqliteFile}),
+      ...(postgresUrl ? {postgresUrl} : {sqliteFile}),
       ...(nativeWebSocket ? {server} : {})});
     gate.assertHealthy();
   } finally {

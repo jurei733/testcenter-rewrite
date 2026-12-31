@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {on} from 'node:events';
+import {parseArgs} from 'node:util';
+import {checkStoredResponse, checkReopenedPlayer} from './native-answer-snapshot.mjs';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {
@@ -156,6 +158,8 @@ async function verify(mode, fixture, admin) {
     for (const [, row] of own) assert.ok(!row.responses.some(part => part.content?.includes('VALUE_CHANGED')));
   }
 
+  await checkStoredResponse(fixture, id, first, parts, expected);
+
   // Read the same test through a fresh login, without the previous browser's local journal.
   const page = await browser.newPage();
   try {
@@ -164,28 +168,56 @@ async function verify(mode, fixture, admin) {
     const saved = await read('/test/' + id + '/unit/' + first, entry.token);
     if (expected) assert.deepEqual(saved.dataParts, parts);
     else assert.ok(!saved.dataParts?.answers?.includes('VALUE_CHANGED'));
+    await checkReopenedPlayer(page, field, expected);
   } finally {
     await page.close();
   }
-  return {mode, secondVisible: !['sent', 'unsent'].includes(mode), heldAtServer: mode === 'sent', writes, rows: own.map(([key, row]) =>
+  return {mode, databaseChecked: true, reopenedPlayerChecked: true, secondVisible: !['sent', 'unsent'].includes(mode), heldAtServer: mode === 'sent', writes, rows: own.map(([key, row]) =>
     ({key, unit: row.unitname, state: Boolean(row.laststate), parts: row.responses.map(part => part.id)}))};
 }
 
-for (const originalUiVersion of ['19.0', '19.2']) {
+const {values} = parseArgs({options: {
+  matrix: {type: 'boolean'}, browser: {type: 'string'}, store: {type: 'string'}, profile: {type: 'string'}
+}});
+const browsers = ['chromium', 'firefox', 'webkit'];
+const stores = ['sqlite', 'postgres'];
+const profiles = ['19.0', '19.2'];
+assert.ok(!values.matrix || Object.keys(values).length === 1, 'Run the full matrix or select a specific combination');
+const selected = (list, key) => {
+  const value = values[key];
+  if (value !== undefined) assert.ok(list.includes(value), 'Unsupported ' + key);
+  return value ? [value] : values.matrix || key === 'profile' ? list : [list[0]];
+};
+const selectedStores = selected(stores, 'store');
+if (selectedStores.includes('postgres')) {
+  assert.ok(process.env.FIRST_SLICE_POSTGRES_URL, 'Set FIRST_SLICE_POSTGRES_URL to a disposable database');
+}
+
+async function runCombination(browserName, store, originalUiVersion) {
+  const suffix = Object.keys(values).length ? '-' + browserName + '-' + store : '';
   let admin;
   await withOwnedNativeParticipantBrowser({
-    scenario: 'native-answer-export-' + originalUiVersion,
-    originalUiVersion,
+    scenario: 'native-answer-export-' + originalUiVersion + suffix,
+    browserName, originalUiVersion,
+    postgresUrl: store === 'postgres' ? process.env.FIRST_SLICE_POSTGRES_URL : undefined,
     nativeWebSocket: true,
     async seed(input) { admin = await seed(input); },
     async run(options) {
+      assert.equal(options.storageKind, store);
       const results = [];
       for (const mode of modes) {
         const observed = await verify(mode, options, admin);
         results.push(observed);
-        console.log('native_answer_export=' + originalUiVersion + '-' + mode + ':passed');
+        console.log('native_answer_export=' + originalUiVersion + suffix + '-' + mode + ':passed');
       }
-      await writeFile(join(options.output, 'result.json'), JSON.stringify({originalUiVersion, results}, null, 2) + '\n');
+      const evidence = {originalUiVersion, browserName, browserVersion: options.browser.version(), store, results};
+      await writeFile(join(options.output, 'result.json'), JSON.stringify(evidence, null, 2) + '\n');
     }
   });
+}
+
+for (const browser of selected(browsers, 'browser')) {
+  for (const store of selectedStores) {
+    for (const profile of selected(profiles, 'profile')) await runCombination(browser, store, profile);
+  }
 }
