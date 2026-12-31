@@ -30,7 +30,6 @@ import {
   type LoadingProgress,
   MaxTimerEvent,
   type NavigationDirection, type NavigationDirectionValue,
-  type NavigationLeaveRestrictionValue,
   type NavigationState,
   type StateReportEntry,
   type TestControllerState,
@@ -55,13 +54,13 @@ import {
 } from '../../shared/shared.module';
 import {
   isVeronaProgress, type SharedParameter,
-  type VeronaNavigationDeniedReason,
-  VeronaProgressIncompleteValues
+  type VeronaNavigationDeniedReason
 } from '../interfaces/verona.interfaces';
 import { MissingBookletError } from '../classes/missing-booklet-error.class';
 import { MessageService } from '../../shared/services/message.service';
 import { AppError } from '../../app.interfaces';
 import { isIQBVariable } from '../interfaces/iqb.interfaces';
+import { unitCompletenessReasons } from '../util/unit-completeness.util';
 import { TestStateUtil } from '../util/test-state.util';
 import { ConditionUtil } from '../util/condition.util';
 import {
@@ -1073,36 +1072,7 @@ export class TestControllerService {
   }
 
   checkCompleteness(unit: Unit, direction: NavigationDirection): VeronaNavigationDeniedReason[] {
-    if (unit.parent.locked || unit.lockedAfterLeaving) {
-      return [];
-    }
-    const reasons: VeronaNavigationDeniedReason[] = [];
-    const checkOnValue = {
-      forward: <NavigationLeaveRestrictionValue[]>['ON', 'ALWAYS'],
-      backward: <NavigationLeaveRestrictionValue[]>['ALWAYS']
-    };
-    const presentationCompleteRequired =
-      unit.parent?.restrictions?.denyNavigationOnIncomplete?.presentation ||
-      this.booklet?.config.force_presentation_complete ||
-      'OFF';
-    if (
-      (checkOnValue[direction].includes(presentationCompleteRequired)) &&
-      (unit.state.PRESENTATION_PROGRESS !== 'complete')
-    ) {
-      reasons.push('presentationIncomplete');
-    }
-    const responseCompleteRequired =
-      unit.parent?.restrictions?.denyNavigationOnIncomplete?.response ||
-      this.booklet?.config.force_response_complete ||
-      'OFF';
-    if (
-      (checkOnValue[direction].includes(responseCompleteRequired)) &&
-      unit.state.RESPONSE_PROGRESS &&
-      (VeronaProgressIncompleteValues.includes(unit.state.RESPONSE_PROGRESS))
-    ) {
-      reasons.push('responsesIncomplete');
-    }
-    return reasons;
+    return unitCompletenessReasons(unit, direction, this.booklet?.config);
   }
 
   static unitIsInaccessible(unit: Unit): boolean {
