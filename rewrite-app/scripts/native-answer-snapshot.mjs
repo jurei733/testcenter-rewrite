@@ -14,8 +14,12 @@ async function readRecord({sqliteFile, postgresUrl}, id, name) {
     finally {await client.end();}
   }
   const database = new DatabaseSync(sqliteFile, {readOnly: true});
-  try {return database.prepare(sql).all({$1: id, $2: name});}
-  finally {database.close();}
+  try {
+    // Releasing the closed tab can commit a connection event in the server
+    // process. Only this read-only observer waits for its short writer lock.
+    database.exec('PRAGMA busy_timeout = 5000');
+    return database.prepare(sql).all({$1: id, $2: name});
+  } finally {database.close();}
 }
 
 export async function checkStoredResponse(fixture, id, first, parts, expected) {
