@@ -90,6 +90,11 @@ export const readParticipantResponseFieldTimestamps = (value: string | null | un
   return normalizeParticipantResponseFieldTimestamps(parsed.fieldTimestamps);
 };
 
+/** An absent Unit state field starts at zero. A tie never replaces its value. */
+export function acceptUnitStateField(stored: number | undefined, incoming: number): boolean {
+  return incoming > (stored ?? 0);
+}
+
 /**
  * An absent answer part has no initial clock. Even a signed first timestamp
  * is accepted. A tie keeps the stored content, including an explicit null.

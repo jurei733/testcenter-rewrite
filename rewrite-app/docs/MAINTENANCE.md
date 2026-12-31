@@ -24,7 +24,7 @@ Follow the service through `createFirstSliceServices` in `packages/application/s
 | Reviews and entry links | `apps/web/src/app/participant-review-editor.ts`, `participant-review-actions.ts` and `runtime-entry-links.ts` | Ownership of a delayed response, editor state, link order and route selection |
 | Operations, content and study monitor | `apps/web/src/app/admin-role-input.ts`, `source-document-preview.ts` and `study-monitor-responses.ts` | Role scope, document display and response formatting |
 | Unit navigation, pause and pending saves | `apps/web/src/app/native-participant/test-controller/util/` under `unit-navigation.util.ts`, `timer-entry.util.ts` and `buffer-receipts.util.ts` | Keep subscriptions, request ordering and the active player in `services/test-controller.service.ts`. A closed buffer and a completed save are different events |
-| Response part conflicts | `packages/contracts/src/participant-response-field-timestamps.ts` | Compare `packages/application/src/original-unit-record.ts` and `apps/web/src/app/native-participant/native-unit-restore.ts`. A stored part wins a tie. State fields have a separate clock |
+| Response part conflicts | `packages/contracts/src/participant-response-field-timestamps.ts` | Compare `packages/application/src/original-unit-record.ts` and `apps/web/src/app/native-participant/native-unit-restore.ts`. `keepStoredAnswerPart` retains a tie. `acceptUnitStateField` compares state fields against zero if missing. The server alone persists initial clocks |
 
 ## Trace a visible action
 

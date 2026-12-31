@@ -1,4 +1,4 @@
-import { keepStoredAnswerPart } from '@testcenter-rewrite-app/contracts/participant-response-field-timestamps';
+import { acceptUnitStateField, keepStoredAnswerPart } from '@testcenter-rewrite-app/contracts/participant-response-field-timestamps';
 import type {OriginalNativeUnit, ParticipantSession, ParticipantTestLog, TestRun} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
 import {resultParentUnavailable} from './result-artifact-parent.js';
@@ -64,7 +64,16 @@ export function patchOriginalUnitState(input:OriginalUnitInput,previous:Original
  const unit:OriginalNativeUnit=previous?structuredClone(previous):createOriginalUnitRecord(input,originalUnitId);
  unit.stateInitialized=true;
  const values=new Map(Object.entries(unit.state)),clocks=new Map(Object.entries(unit.stateClocks));
- for(const entry of entries){if(!clocks.has(entry.key))clocks.set(entry.key,0);if(entry.timeStamp>clocks.get(entry.key)!){values.set(entry.key,entry.content as string);clocks.set(entry.key,entry.timeStamp);}}
+ for (const entry of entries) {
+  const stored = clocks.get(entry.key);
+  if (acceptUnitStateField(stored, entry.timeStamp)) {
+   values.set(entry.key, entry.content as string);
+   clocks.set(entry.key, entry.timeStamp);
+  } else if (stored === undefined) {
+   // Preserve the initial clock even when the first value was not accepted.
+   clocks.set(entry.key, 0);
+  }
+ }
  unit.state=Object.fromEntries(values);unit.stateClocks=Object.fromEntries(clocks);assertOriginalUnitRecord(unit);return{unit,entries};
 }
 export function patchOriginalUnitParts(previous:OriginalNativeUnit|null,body:unknown):OriginalNativeUnit{
