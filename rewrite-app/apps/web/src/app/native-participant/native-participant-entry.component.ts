@@ -1,6 +1,8 @@
-// Load the synchronous coding engine with this lazy entry. Initializing it on
-// the first booklet click delays the player. The run controller stays lazy.
+// Initialize the synchronous coding and browser detection dependencies once
+// on participant entry. The first booklet can then load just its own views
+// and controller. No Test is created and no run providers are instantiated.
 import '@iqb/responses';
+import './shared/services/user-agent.service';
 import type {OriginalAccessSet} from '@testcenter-rewrite-app/contracts/original-session';
 import {NativeThemeContext} from '../native-theme-context.service';
 import {NativeAssetContext} from '../native-asset-context.service';

@@ -174,6 +174,8 @@ async function run({browser, base, output, password}, version) {
       await logout(text);
       await page.screenshot({path: join(output, name + '-logout.png')});
       await cy('dialog-cancel').click();
+      assert.equal(starts.length, count);
+      assert.equal(await page.locator('iframe.unitHost').count(), 0);
       await first.click();
       await page.frameLocator('iframe.unitHost').getByText('Testaufgabe', {exact: true}).waitFor();
       await cy('logo').click();
