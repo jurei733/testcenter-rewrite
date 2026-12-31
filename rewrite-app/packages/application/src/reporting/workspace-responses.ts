@@ -8,7 +8,7 @@ import type {
   WorkspaceDetailedResponse
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository } from "../ports/repository-contracts.js";
+import type { FirstSliceRepository, WorkspaceUnitReader } from "../ports/repository-contracts.js";
 import {
   type RosterFilters,
   type RunFilters,
@@ -40,7 +40,7 @@ export type WorkspaceResponseRun = {
 };
 
 export const mergeNativeUnitResponses = async (
-  repository: Pick<FirstSliceRepository, "listOriginalUnitsByWorkspace">,
+  repository: WorkspaceUnitReader,
   { tenantId, workspaceId }: Workspace,
   selectedRuns: ReadonlyMap<string, WorkspaceResponseRun>,
   resolveBooklet: (run: TestRun) => ContentReleaseBookletEntry | undefined | Promise<ContentReleaseBookletEntry | undefined>,
@@ -102,9 +102,8 @@ export const mergeNativeUnitResponses = async (
 };
 
 export const listDetailedResponsesForWorkspace = async (
-  repository: Pick<FirstSliceRepository,
+  repository: WorkspaceUnitReader & Pick<FirstSliceRepository,
     | "getContentReleaseById"
-    | "listOriginalUnitsByWorkspace"
     | "listParticipantRosterEntriesByWorkspace"
     | "listParticipantSessionsByWorkspace"
     | "listTestRunsByWorkspace"

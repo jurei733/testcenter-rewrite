@@ -5,7 +5,7 @@ import { attachmentGroupKeys } from "./attachment-group-scope.js";
 import { attachmentStorageId } from "./attachment-storage-id.js";
 import { FirstSliceError } from "./first-slice-error.js";
 import type { AttachmentPort } from "./ports/workspace-write-contracts.js";
-import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { FirstSliceRepository, WorkspaceUnitReader } from "./ports/repository-contracts.js";
 import type { AttachmentFileChange } from "./original-attachment-response.js";
 import { createOriginalAttachmentPort } from "./original-attachment.js";
 import type { OriginalAuthenticationPort } from "./original-authentication.js";
@@ -13,7 +13,7 @@ import type { WorkspaceActivity } from "./workspace-activity.js";
 import { requireWorkspace } from "./workspace-scope.js";
 
 type AttachmentServicesDependencies = {
-  repository: AdminSessionReader & Pick<FirstSliceRepository,
+  repository: AdminSessionReader & WorkspaceUnitReader & Pick<FirstSliceRepository,
     | "deleteAttachmentFile"
     | "getAttachmentFileById"
     | "getOriginalTestAdministrationInventory"
@@ -22,7 +22,6 @@ type AttachmentServicesDependencies = {
     | "listAttachmentFilesByWorkspace"
     | "listContentReleasesByWorkspace"
     | "listOriginalPersonTestIdentities"
-    | "listOriginalUnitsByWorkspace"
     | "listParticipantRosterEntriesByWorkspace"
     | "listParticipantSessionsByWorkspace"
     | "listTenants"

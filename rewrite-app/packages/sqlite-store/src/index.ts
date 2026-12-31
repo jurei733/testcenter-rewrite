@@ -1,3 +1,4 @@
+import { originalUnitsFromRows, originalUnitRunIds } from "../../store-shared/src/original-units.js";
 import {workspaceFileVersionMigration, readWorkspaceFileVersion} from './workspace-file-version.js';
 import { testRunFromRow, integerFlag } from "../../store-shared/src/test-run.js";
 import { rosterEntryFromRow } from "../../store-shared/src/participant-roster.js";
@@ -3828,14 +3829,14 @@ export const createSqliteFirstSliceStorage = (
         const records = testRunIds
           ? database.prepare(sql + ' AND test_run_id IN (SELECT value FROM json_each(?))').all(tenantId, workspaceId, JSON.stringify(testRunIds))
           : database.prepare(sql).all(tenantId, workspaceId);
-        return records.map(row => JSON.parse(String(row.unit_json)));
+        return originalUnitsFromRows(records);
       };
       if (!options?.includeLegacyAttachmentParts) return read();
       database.exec('BEGIN');
       try {
         const units = read();
         const scope = {tenantId, workspaceId};
-        const runIds = [...new Set(units.map(unit => unit.testRunId))];
+        const runIds = originalUnitRunIds(units);
         const files = readOriginalAttachmentMetadata(database, scope, runIds);
         const project = originalAttachmentHistoryProjector(scope, files,
           files.length ? readOriginalAttachmentTestNumbers(database, scope, runIds) : []);

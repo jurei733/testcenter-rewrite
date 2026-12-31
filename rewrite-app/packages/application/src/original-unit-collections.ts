@@ -1,5 +1,7 @@
+import type { OriginalTestNumberRecord } from './original-test-number.js';
+import type { WorkspaceUnitReadOptions } from './ports/repository-contracts.js';
 import type {AttachmentFile,OriginalNativeUnit,ParticipantSession,ParticipantTestLog,ParticipantProgressDelivery,TestRun,WorkspaceReview,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
-import {indexOriginalAttachmentFiles, prepareOriginalAttachmentResponse, projectOriginalAttachmentHistory, type OriginalAttachmentMutation} from './original-attachment-response.js';
+import {originalAttachmentHistoryProjector, indexOriginalAttachmentFiles, prepareOriginalAttachmentResponse, projectOriginalAttachmentHistory, type OriginalAttachmentMutation} from './original-attachment-response.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {prepareOriginalUnitDelivery} from './original-unit-delivery.js';
 import {assertOriginalUnitParent,assertOriginalUnitRecord,originalUnitParentMatches,originalUnitRecordKey,selectOriginalUnitName,prepareOriginalUnitMutation,originalUnitHistoryUnavailable,type OriginalUnitInput,type OriginalUnitTransform} from './original-unit-record.js';
@@ -10,6 +12,31 @@ type State={originalNativeUnits:Collection<OriginalNativeUnit>;testRuns:Collecti
 const get=<Row>(collection:Collection<Row>,key:string):Row|undefined=>collection instanceof Map?collection.get(key):Object.hasOwn(collection,key)?collection[key]:undefined;
 const set=<Row>(collection:Collection<Row>,key:string,row:Row):void=>{if(collection instanceof Map)collection.set(key,row);else collection[key]=row;};
 const values=<Row>(collection:Collection<Row>):Row[]=>collection instanceof Map?[...collection.values()]:Object.values(collection);
+
+type WorkspaceUnitCollections = Pick<State, 'originalNativeUnits'> & {
+  attachmentFiles: Collection<AttachmentFile>;
+  originalTestNumbers: Collection<OriginalTestNumberRecord>;
+};
+
+/** File and memory repositories retain the records. Detach exactly once, after projection. */
+export function readWorkspaceUnitCollection(
+  state: WorkspaceUnitCollections,
+  tenantId: string,
+  workspaceId: string,
+  testRunIds?: readonly string[],
+  options?: WorkspaceUnitReadOptions
+): OriginalNativeUnit[] {
+  const selected = testRunIds && new Set(testRunIds);
+  const units = values(state.originalNativeUnits).filter(unit =>
+    unit.tenantId === tenantId && unit.workspaceId === workspaceId && (!selected || selected.has(unit.testRunId)));
+  if (!options?.includeLegacyAttachmentParts || !units.length) return structuredClone(units);
+
+  const files = values(state.attachmentFiles);
+  if (!files.length) return structuredClone(units);
+  const project = originalAttachmentHistoryProjector({tenantId, workspaceId}, files, values(state.originalTestNumbers));
+  return structuredClone(units.map(project));
+}
+
 export function readOriginalUnitCollection(state:State,input:OriginalUnitInput):OriginalNativeUnit|null{
  assertOriginalUnitParent(input,get(state.testRuns,input.testRunId),get(state.participantSessions,input.participantSessionId));
  const rows=values(state.originalNativeUnits).filter(row=>originalUnitParentMatches(input,row)),name=selectOriginalUnitName(input,rows.map(row=>row.unitName));
