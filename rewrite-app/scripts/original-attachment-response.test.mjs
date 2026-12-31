@@ -352,8 +352,10 @@ for (const kind of kinds) test(`${kind}: Original attachment writes update Unit 
     const peerUnit = {token: peer.token, testNumber: peerNumber, unitName: alias};
     await services.originalUnit.patchState({...peerUnit, body: {originalUnitId: unitId,
       newState: [{key: 'CURRENT_PAGE', content: '2', timeStamp: 3}]}});
-    await services.originalUnit.putResponse({...peerUnit, body: {responseType: 'owned@1.0', timeStamp: 4,
-      dataParts: {ordinary: 'second person'}}});
+    const delivery = {...peerUnit, deliveryId: randomUUID(), body: {responseType: 'owned@1.0', timeStamp: 4,
+      dataParts: {ordinary: 'second person'}}};
+    await services.originalUnit.putResponse(delivery);
+    await services.originalUnit.putResponse(delivery);
     const {tenantId} = tenant, {workspaceId} = workspace;
     const empty = await services.platform.createWorkspace({tenantKey: tenant.tenantKey,
       workspaceKey: 'empty', displayName: 'No tests'});
@@ -396,6 +398,11 @@ for (const kind of kinds) test(`${kind}: Original attachment writes update Unit 
     }
     await storage.shutdown();
     await open();
+    assert.deepEqual(await read(), all);
+    await services.originalUnit.putResponse(delivery);
+    await assert.rejects(services.originalUnit.putResponse({...delivery, body: {...delivery.body,
+      timeStamp: 5, dataParts: {ordinary: 'changed after acknowledgement'}}}),
+    error => error.statusCode === 409 && error.errorCode === 'original_delivery_conflict');
     assert.deepEqual(await read(), all);
   });
 });
