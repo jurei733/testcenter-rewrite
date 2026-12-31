@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
-import {Pool} from 'pg';
+import {Client, Pool} from 'pg';
 import {createFirstSliceServices,formatOriginalUnitReadJson} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
@@ -129,7 +129,7 @@ for (const kind of kinds) test(`${kind}: Original attachment writes update Unit 
   await upload('direct.xml', unitXml(directUnitId));
   await upload('booklet.xml', xml('Booklet', `<Metadata><Id>OWNED.ATTACHMENT.BOOK</Id><Label>Owned Booklet</Label></Metadata><Units><Unit id="${unitId}" alias="${alias}" label="Owned Alias"/><Unit id="${directUnitId}" label="Owned Direct"/></Units>`));
   await services.workspaceAdminRead.importParticipantRoster({...scope, rosterText:xml('Testtakers',
-    `<Metadata/><Group id="${group}" label="Owned"><Login name="owned-test" mode="run-trial"><Booklet>OWNED.ATTACHMENT.BOOK</Booklet></Login><Login name="owned-monitor" mode="monitor-group" /></Group><Group id="experimental-other" label="Other"><Login name="other-monitor" mode="monitor-group" /></Group>`)});
+    `<Metadata/><Group id="${group}" label="Owned"><Login name="owned-test" mode="run-trial"><Booklet>OWNED.ATTACHMENT.BOOK</Booklet></Login><Login name="owned-monitor" mode="monitor-group" /></Group><Group id="experimental-other" label="Other"><Login name="other-monitor" mode="monitor-group" /><Login name="other-participant" mode="run-trial"><Booklet>OWNED.ATTACHMENT.BOOK</Booklet></Login></Group>`)});
   const authenticate = name => services.originalSession.login({name, password:''});
   const [owner, monitor, outsider] = await Promise.all(['owned-test','owned-monitor','other-monitor'].map(authenticate));
   const testNumber = await services.originalTest.create({token:owner.token, bookletName:'OWNED.ATTACHMENT.BOOK'});
@@ -213,6 +213,15 @@ for (const kind of kinds) test(`${kind}: Original attachment writes update Unit 
     await storage.repository.saveAttachmentFile(olderFile);
     const selectedRun = inventory.numbers.find(row => row.testNumber === testNumber);
     const rawBefore = await storage.repository.getOriginalUnit({...selectedRun, unitName:alias});
+    const read = options => storage.repository.listOriginalUnitsByWorkspace(
+      tenant.tenantId, workspace.workspaceId, [testRunId], options);
+    assert.deepEqual(await read(), [rawBefore]);
+    const projected = await read({includeLegacyAttachmentParts: true});
+    assert.equal(projected.length, 1);
+    assert.equal(projected[0].unitName, alias);
+    assert.deepEqual(projected[0].parts.map(part => part.id), ['ordinary', attachmentId]);
+    projected[0].parts[0].content = 'changed in caller';
+    assert.deepEqual(await read(), [rawBefore]);
     const timestamp = Date.parse('2026-11-23T12:00:00Z');
     await verifyAttachment([olderFile.attachmentFileId], timestamp);
     const normalizedAlias = await services.originalUnit.read({...unit, unitName:unitId, alias:alias.toLowerCase()});
@@ -336,5 +345,57 @@ for (const kind of kinds) test(`${kind}: Original attachment writes update Unit 
     assert.deepEqual(await directRead(),read);
     for(const attachmentFileId of ids)await services.originalAttachments.delete({...olderSpelling,attachmentFileId});
     assert.deepEqual(await directRead(),{ordinary:'direct answer'});
+  });
+  await t.test('workspace unit selection is isolated, ordered and detached for two participants', async sub => {
+    const peer = await authenticate('other-participant');
+    const peerNumber = await services.originalTest.create({token: peer.token, bookletName: 'OWNED.ATTACHMENT.BOOK'});
+    const peerUnit = {token: peer.token, testNumber: peerNumber, unitName: alias};
+    await services.originalUnit.patchState({...peerUnit, body: {originalUnitId: unitId,
+      newState: [{key: 'CURRENT_PAGE', content: '2', timeStamp: 3}]}});
+    await services.originalUnit.putResponse({...peerUnit, body: {responseType: 'owned@1.0', timeStamp: 4,
+      dataParts: {ordinary: 'second person'}}});
+    const {tenantId} = tenant, {workspaceId} = workspace;
+    const empty = await services.platform.createWorkspace({tenantKey: tenant.tenantKey,
+      workspaceKey: 'empty', displayName: 'No tests'});
+    const read = (ids, options) => storage.repository.listOriginalUnitsByWorkspace(tenantId, workspaceId, ids, options);
+    const driver = kind === 'sqlite' ? DatabaseSync.prototype : kind === 'postgres' ? Client.prototype : null;
+    const spy = driver && sub.mock.method(driver, kind === 'sqlite' ? 'prepare' : 'query');
+    const all = await read();
+    if (spy) {
+      const statements = spy.mock.calls.map(call => String(call.arguments[0])).filter(sql => /\bSELECT\b/i.test(sql));
+      spy.mock.restore();
+      assert.equal(statements.length, 1, 'Read all units in one query');
+      assert.match(statements[0], /\boriginal_native_units\b/i);
+    }
+    assert.equal(all.length, 3);
+    const second = all.find(unit => unit.testRunId !== testRunId);
+    assert.equal(second.unitName, alias);
+    assert.equal(second.parts.find(part => part.id === 'ordinary').content, 'second person');
+    const own = all.filter(unit => unit.testRunId === testRunId);
+    assert.deepEqual(own.map(unit => unit.unitName).sort(), [alias, directUnitId].sort());
+    assert.notEqual(own[0].participantSessionId, second.participantSessionId);
+    // A selected SQL read can use a different index from the unfiltered read.
+    // Compare order across repetitions of the same selection and projection.
+    const selected = await read([testRunId, 'unknown']);
+    assert.equal(selected.length, own.length);
+    for (const row of own) assert.deepEqual(selected.find(item => item.unitName === row.unitName), row);
+    for (const options of [undefined, {includeLegacyAttachmentParts: true}]) {
+      assert.deepEqual(await read([], options), []);
+      assert.deepEqual(await read(['unknown'], options), []);
+      assert.deepEqual(await read([second.testRunId, second.testRunId], options), [second]);
+      assert.deepEqual(await read([testRunId, 'unknown'], options), selected);
+      assert.deepEqual(await storage.repository.listOriginalUnitsByWorkspace('another-tenant', workspaceId, undefined, options), []);
+      assert.deepEqual(await storage.repository.listOriginalUnitsByWorkspace(tenantId, empty.workspaceId, undefined, options), []);
+      const detached = await read(undefined, options);
+      assert.deepEqual(detached, all);
+      for (const row of detached) {
+        row.state.CURRENT_PAGE = 'mutated';
+        row.parts[0].content = 'mutated';
+      }
+      assert.deepEqual(await read(), all);
+    }
+    await storage.shutdown();
+    await open();
+    assert.deepEqual(await read(), all);
   });
 });
