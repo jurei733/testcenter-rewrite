@@ -1,28 +1,15 @@
 import { isSupportedVeronaPlayerApiVersion } from "@testcenter-rewrite-app/contracts";
 import type { ImportJobDiagnostic } from "@testcenter-rewrite-app/domain";
 import {
-  collectTestcenterAdaptiveVariableReferences,
-  collectTestcenterVariableIds
-} from "../source/adaptive-variables.js";
-import type { TestcenterAdaptiveVariableReference } from "../source/adaptive-variables.js";
-import {
   MAX_EXTRACTED_RESOURCE_BYTES,
   isSafeRelativeArchivePath,
   normalizeZipEntryPath
 } from "./archive-input.js";
 import { createImportDiagnostic } from "../import-diagnostic.js";
-import {
-  collectTesttakersBookletReferences,
-  readTesttakersRosterStructure
-} from "../roster/testtakers-identity.js";
-import {
-  inspectTesttakersJsonRosterDocument,
-  looksLikeTesttakersJsonFileName
-} from "../roster/testtakers-json.js";
+import { readTesttakersRosterStructure } from "../roster/testtakers-identity.js";
 import { normalizeVeronaMajorMinorVersion } from "../source/source-assembly.js";
 import { decodeSourceTextBytes } from "../source/source-text.js";
 import { readTestcenterXmlFileIdentity } from "../source/testcenter-identity.js";
-import { workspaceDependencyReferenceKeys } from "../source/workspace-references.js";
 import { parseSystemCheckSourceDocument } from "../source/system-check-document.js";
 import {
   extractZipUnitCodingSchemeReference,
@@ -41,13 +28,6 @@ import {
 } from "../xml/xml-manifest-resources.js";
 import { validateTestcenterXmlSourceDocument } from "../xml/xml-source-validation.js";
 import type { XmlValidationContext } from "../xml/xml-source-validation.js";
-import {
-  collectSchemaDeclaredTestcenterBookletUnitReferences,
-  parseTestcenterXmlRoot
-} from "../xml/booklet-unit-references.js";
-import type { TestcenterBookletUnitReference } from "../xml/booklet-unit-references.js";
-import { xmlChildrenNamed, xmlElementLocalName, xmlElementText } from "../xml/elements.js";
-import { usesOriginalTestcenterVariablesRef } from "../xml/testcenter-schema-profile.js";
 import { validateXmlEncoding } from "../xml/xml-encoding.js";
 import { zipEntryPathIdentity } from "./zip-entry-acceptance.js";
 import { readZipEntryBuffer, readZipEntryText } from "./zip-entry.js";
@@ -58,6 +38,7 @@ import {
   findZipUnitPlayerEntry,
   findZipUnitReferencedEntry
 } from "./zip-unit-references.js";
+import { validateZipReferences } from "./zip-reference-validation.js";
 
 export const validateZipXmlEntries = (
   manifestExtraction: Extract<ZipManifestExtractionResult, { status: "found" }>,
@@ -74,6 +55,8 @@ export const validateZipXmlEntries = (
     string,
     { value: string; sourceFileName: string }
   >();
+
+  // 1. Check archive paths and manifest identifiers before content.
   const zipEntrySourceFileByPath = new Map<string, string>();
   for (const entry of manifestExtraction.entries) {
     if (!isSafeRelativeArchivePath(entry.fileName, entry.fileName.endsWith("/"))) {
@@ -122,192 +105,13 @@ export const validateZipXmlEntries = (
       manifestResourceIdentifierByKey.set(identityKey, resourceIdentifier);
     }
   }
-  const unitVariablesById = new Map<
-    string,
-    { sourceFileName: string; variableIds: Set<string>; usesResponseVariables: boolean }
-  >();
-  const availableUnitReferenceKeys = new Set<string>();
-  const adaptiveVariableReferences: TestcenterAdaptiveVariableReference[] = [];
-  const bookletUnitReferences: TestcenterBookletUnitReference[] = [];
-  const bookletSourceFileById = new Map<string, string>();
-  const testtakersBookletReferences: Array<{
-    bookletId: string;
-    sourceFileName: string;
-  }> = [];
-  for (const entry of manifestExtraction.entries) {
-    if (
-      entry.fileName.endsWith("/") ||
-      !entry.fileName.toLowerCase().endsWith(".xml")
-    ) {
-      continue;
-    }
-    const sourceDocument = readZipEntryText(
-      manifestExtraction.zipBuffer,
-      entry
-    );
-    if (sourceDocument === null) {
-      continue;
-    }
-    adaptiveVariableReferences.push(
-      ...collectTestcenterAdaptiveVariableReferences(
-        sourceDocument,
-        entry.fileName
-      )
-    );
-    const root = parseTestcenterXmlRoot(sourceDocument);
-    if (!root) {
-      continue;
-    }
-    const rootName = xmlElementLocalName(root);
-    if (rootName === "Booklet") {
-      bookletUnitReferences.push(
-        ...collectSchemaDeclaredTestcenterBookletUnitReferences(
-          sourceDocument,
-          entry.fileName
-        )
-      );
-      const metadata = xmlChildrenNamed(root, "Metadata")[0];
-      const bookletId = xmlElementText(
-        xmlChildrenNamed(metadata ?? root, "Id")[0]
-      );
-      if (bookletId && !bookletSourceFileById.has(bookletId.toLowerCase())) {
-        bookletSourceFileById.set(bookletId.toLowerCase(), entry.fileName);
-      }
-    } else if (rootName === "Testtakers") {
-      testtakersBookletReferences.push(
-        ...collectTesttakersBookletReferences(root).map(bookletId => ({
-          bookletId,
-          sourceFileName: entry.fileName
-        }))
-      );
-    }
-    if (rootName !== "Unit") {
-      continue;
-    }
-    const metadata = xmlChildrenNamed(root, "Metadata")[0];
-    const unitId = xmlElementText(xmlChildrenNamed(metadata ?? root, "Id")[0]);
-    if (!unitId) {
-      continue;
-    }
-    availableUnitReferenceKeys.add(unitId.toLowerCase());
-    for (const referenceKey of workspaceDependencyReferenceKeys(entry.fileName)) {
-      availableUnitReferenceKeys.add(referenceKey);
-    }
-    const variableIds = collectTestcenterVariableIds(root);
-    const declaredUnitReferences =
-      extractDeclaredTestcenterUnitCrossReferences(sourceDocument);
-    if (declaredUnitReferences?.variablesReference) {
-      const variablesEntry = findZipUnitReferencedEntry(
-        manifestExtraction,
-        entry,
-        declaredUnitReferences.variablesReference,
-        manifestResources
-      );
-      const variablesDocument = variablesEntry
-        ? readZipEntryText(manifestExtraction.zipBuffer, variablesEntry)
-        : null;
-      const variablesRoot = variablesDocument
-        ? parseTestcenterXmlRoot(variablesDocument)
-        : null;
-      if (variablesRoot) {
-        for (const variableId of collectTestcenterVariableIds(variablesRoot)) {
-          variableIds.add(variableId);
-        }
-      }
-    }
-    if (!unitVariablesById.has(unitId.toLowerCase())) {
-      unitVariablesById.set(unitId.toLowerCase(), {
-        sourceFileName: entry.fileName,
-        variableIds,
-        usesResponseVariables: usesOriginalTestcenterVariablesRef(root, context.profile)
-      });
-    }
+  // 2. Resolve references only after the manifest is complete. A Unit can
+  // follow its Booklet, and both can follow the Testtakers document.
+  for (const diagnostic of validateZipReferences({manifestExtraction, manifestResources, profile: context.profile})) {
+    diagnostics.push(diagnostic);
   }
-  for (const entry of manifestExtraction.entries) {
-    if (
-      entry.fileName.endsWith("/") ||
-      !entry.fileName.toLowerCase().endsWith(".json")
-    ) {
-      continue;
-    }
-    const sourceDocument = readZipEntryText(
-      manifestExtraction.zipBuffer,
-      entry
-    );
-    const rosterInspection = sourceDocument
-      ? inspectTesttakersJsonRosterDocument(sourceDocument, entry.fileName)
-      : looksLikeTesttakersJsonFileName(entry.fileName)
-        ? {
-            status: "invalid" as const,
-            reason: "the ZIP entry could not be read"
-          }
-        : { status: "not_testtakers" as const };
-    if (rosterInspection.status === "invalid") {
-      diagnostics.push(
-        createImportDiagnostic(
-          "source_document_testtakers_json_invalid",
-          `Testtakers JSON ZIP entry '${entry.fileName}' is structurally invalid: ${rosterInspection.reason}.`
-        )
-      );
-      continue;
-    }
-    if (rosterInspection.status !== "valid") {
-      continue;
-    }
-    testtakersBookletReferences.push(
-      ...rosterInspection.document.bookletIds.map(bookletId => ({
-        bookletId,
-        sourceFileName: entry.fileName
-      }))
-    );
-  }
-  const reportedMissingBookletIds = new Set<string>();
-  for (const reference of testtakersBookletReferences) {
-    const bookletIdentityKey = reference.bookletId.toLowerCase();
-    if (
-      !bookletSourceFileById.has(bookletIdentityKey) &&
-      !reportedMissingBookletIds.has(bookletIdentityKey)
-    ) {
-      reportedMissingBookletIds.add(bookletIdentityKey);
-      diagnostics.push(
-        createImportDiagnostic(
-          "source_document_testtakers_booklet_missing",
-          `Testtakers ZIP entry '${reference.sourceFileName}' references missing Booklet ID '${reference.bookletId}'.`
-        )
-      );
-    }
-  }
-  for (const reference of bookletUnitReferences) {
-    if (
-      !workspaceDependencyReferenceKeys(reference.unitId).some(referenceKey =>
-        availableUnitReferenceKeys.has(referenceKey)
-      )
-    ) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "source_document_booklet_unit_missing",
-          `Booklet ZIP entry '${reference.bookletFileName}' (${reference.bookletId || "unknown"}) references missing Unit ID '${reference.unitId}'.`
-        )
-      );
-    }
-  }
-  for (const reference of adaptiveVariableReferences) {
-    const unitVariables = unitVariablesById.get(reference.unitId.toLowerCase());
-    if (
-      unitVariables &&
-      !unitVariables.usesResponseVariables &&
-      !unitVariables.variableIds.has(reference.variableId)
-    ) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "source_document_adaptive_variable_missing",
-          `Adaptive ${reference.sourceType} source '${reference.variableId}' in booklet ZIP entry '${reference.bookletFileName}' (` +
-            `${reference.bookletId || "unknown"}) uses Unit runtime key '${reference.unitRuntimeKey}', but Unit '${reference.unitId}' ` +
-            `in '${unitVariables.sourceFileName}' does not declare that variable.`
-        )
-      );
-    }
-  }
+
+  // 3. Report document errors in archive order.
   for (const entry of manifestExtraction.entries) {
     if (
       entry.fileName.endsWith("/") ||
@@ -690,6 +494,8 @@ export const validateZipXmlEntries = (
       );
     }
   }
+
+  // 4. Check standalone players after all Unit player references.
   const playerSourceFileByResourceId = new Map<string, string>();
   for (const entry of manifestExtraction.entries) {
     if (
