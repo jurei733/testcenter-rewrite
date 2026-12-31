@@ -228,6 +228,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-bulk', seed,
 
       assert.deepEqual((await sessionOrder()).slice(0, 2).sort(), selected);
       await loginColumn.click();
+      await monitor.locator('th[mat-sort-header="personLabel"][aria-sort="ascending"]').waitFor();
       assert.deepEqual(await sessionOrder(), ascending);
       assert.deepEqual(await checked(), selected);
       stage = 'native selected lock and durable actor attribution';
