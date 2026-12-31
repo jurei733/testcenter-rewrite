@@ -26,6 +26,26 @@ Follow the service through `createFirstSliceServices` in `packages/application/s
 | Unit navigation, pause and pending saves | `apps/web/src/app/native-participant/test-controller/util/` under `unit-navigation.util.ts`, `timer-entry.util.ts` and `buffer-receipts.util.ts` | Keep subscriptions, request ordering and the active player in `services/test-controller.service.ts`. A closed buffer and a completed save are different events |
 | Response part conflicts | `packages/contracts/src/participant-response-field-timestamps.ts` | Compare `packages/application/src/original-unit-record.ts` and `apps/web/src/app/native-participant/native-unit-restore.ts`. A stored part wins a tie. State fields have a separate clock |
 
+## Trace a visible action
+
+Start at `apps/web/src/app/app.routes.ts`, including lazy routes and bookmark guards.
+The older URLs `/participant`, `/runtime`, `/workspace` and `/content` redirect to
+`/native-start/dispatch`, `/native-start/starter` and (for both administrative URLs)
+`/operator-start`. A class referenced in a test need not be the class used by that page.
+Check the web build statistics and the actual browser route before retiring older code.
+
+| Entry | Follow from the component to the decision | First check after building |
+|---|---|---|
+| Group monitor, commands | `native-monitor/group-monitor/group-monitor.component.ts` loads a profile. Its template reads `hiddenControls` only after a successful load. | `node --test scripts/native-monitor-lifecycle.test.mjs`, then `npm run smoke:ui:monitor-profile-upload:built` |
+| Test booklet, navigation | `native-participant/test-controller/services/test-controller.service.ts` checks completeness and invokes navigation. Keep time and save barriers in the service. | `npm run smoke:ui:test-controller:built` |
+| Test booklet, pending input | Follow `native-unit-restore.ts` and `original-unit-record.ts` through the independent clocks. Confirm in response exports after a new login. | `node --test scripts/native-unit-restore.test.mjs`, then `npm run smoke:ui:native-answer-export:built` |
+| Administration, warning | `original-application-settings-controller.ts` sends only edited fields. The compatible configuration endpoint also accepts wall-clock components through `native-app-config.ts`. | `node --test scripts/original-settings-controller.test.mjs` |
+| Administration, login | `ops-view.component.ts` and `original-admin-login.component.ts` use `ops-view.facade.ts`. Preserve the owner of the authentication attempt during navigation. | `npm run smoke:ui:original-admin-login:built` |
+| Results, response export | `apps/api/src/http/result-exports.ts` selects an operation. Check the report projection in `packages/application/src/reporting/workspace-responses.ts`. | `npm run test:original-results:built` |
+
+For changes to these paths, [compare complete builds in pairs](PAIRED-PERFORMANCE.md).
+Keep both the original starting commit and the last verified commit as references.
+
 ## Test a small change
 
 ```sh
