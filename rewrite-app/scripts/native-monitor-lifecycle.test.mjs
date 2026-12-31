@@ -764,15 +764,16 @@ test('monitor sorts in place by login, then ascending code and suffix even in re
 test('monitor sorts by live selection, status, material, numeric time and text columns without extra passes', () => {
   const {manager} = managerFixture();
   const sessions = [
-    {data: {testId: '1', timestamp: 2, personId: 2, testState: {}}, state: 'paused',
+    {data: {testId: '1', timestamp: 2, personId: 2, groupLabel: 'A', bookletName: 'X', testState: {}}, state: 'paused',
       current: {ancestor: {blockId: 'B'}, unit: {label: 'A'}}},
-    {data: {testId: '2', timestamp: 10, personId: 10, testState: {}}, state: 'connection_lost',
+    {data: {testId: '2', timestamp: 10, personId: 10, groupLabel: 'A', bookletName: 'A', testState: {}}, state: 'connection_lost',
       current: {ancestor: {blockId: 'A'}, unit: {label: 'B'}}},
     {data: {testId: '3', timestamp: 2}, state: 'locked'}
   ];
   manager._checked = {'2': sessions[1]};
   for (const [active, asc, desc] of [
     ['timestamp', '132', '213'], ['personId', '213', '312'], ['testState', '123', '123'],
+    ['groupLabel', '123', '312'], ['bookletName', '213', '312'],
     ['_checked', '213', '132'], ['_superState', '321', '123'],
     ['_currentBlock', '213', '312'], ['_currentUnit', '123', '321']
   ]) {
