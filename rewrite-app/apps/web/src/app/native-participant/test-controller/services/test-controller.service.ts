@@ -12,7 +12,7 @@ import {NativeHttpClient} from '../../native-http-client';
 import { VeronaAPIService } from './verona-api.service';
 import {originalUiVersion} from '../../original-participant-bookmark';
 import {nativeRunErrorHelp} from '../../native-run-error-help';
-import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
+import {type ErrorDialogController, NATIVE_RUN_TEST_ID} from '../../native-tokens';
 import {rememberStarterNotice} from '../../native-starter-notices';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { NativeOwnedDialog as MatDialog } from '../../native-owned-overlays';
@@ -83,7 +83,7 @@ type LeaveCheckResult =
 @Injectable({
   providedIn: 'root'
 })
-export class TestControllerService {
+export class TestControllerService implements ErrorDialogController {
   readonly simplePlayerPages = new WeakMap<Unit, string>();
   private readonly nativePlayer = inject(VeronaAPIService);
   private pendingUnitMove?: symbol;

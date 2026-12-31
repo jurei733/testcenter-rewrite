@@ -11,6 +11,10 @@ export async function withWebImports(webRoot, run) {
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL?.startsWith(webRoot.href) && specifier.startsWith(".")) {
+        // The web bundler exposes named exports for this classic service worker.
+        if (specifier.endsWith("/native-save-runtime/runtime.js")) {
+          return {url: new URL("./test-native-save-runtime.mjs", import.meta.url).href, shortCircuit: true};
+        }
         for (const suffix of [".ts", "/index.ts"]) {
           const url = new URL(specifier + suffix, context.parentURL);
           if (existsSync(url)) return { url: url.href, shortCircuit: true };
