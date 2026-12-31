@@ -82,6 +82,15 @@ async function sendWithoutConfirmation(server, input, path, value) {
   assert.fail('The server did not receive the changed answer.');
 }
 
+async function drainUnitWrites(server, tag) {
+  const events = on(server, 'message', {signal: AbortSignal.timeout(20000)});
+  server.send({nativeDrainUnits: tag});
+  for await (const [message] of events) {
+    if (message.nativeUnitDrained === tag) return message.unitSequence;
+  }
+  assert.fail('Cannot compare exports until the closed tab’s writes have completed.');
+}
+
 async function closeAt({browser, base, password, server}, mode) {
   const context = await browser.newContext({locale: 'de-DE', viewport: {width: 1366, height: 900}});
   const page = await context.newPage();
@@ -121,7 +130,15 @@ async function closeAt({browser, base, password, server}, mode) {
         assert.equal(await input.inputValue(), confirmed ? changed : initial);
       }
     }
-    return {id, events, expected: mode === 'untouched' ? null : mode === 'confirmed' ? changed : initial};
+    const journal = await page.evaluate(id => Object.keys(localStorage)
+      .filter(key => key.startsWith('testcenter-native-unit-journal:v1:'))
+      .map(key => JSON.parse(localStorage.getItem(key)))
+      .filter(record => record.testId === id)
+      .flatMap(record => record.entries.filter(entry => entry.kind === 'response').map(entry => ({
+        unit: entry.unitAlias, phase: entry.phase,
+        revision: entry.payload.includes('changed-') ? 'changed' : entry.payload.includes('initial-') ? 'initial' : 'automatic'
+      }))), id);
+    return {id, events, journal, expected: mode === 'untouched' ? null : mode === 'confirmed' ? changed : initial};
   } finally {
     await context.close();
   }
@@ -129,7 +146,8 @@ async function closeAt({browser, base, password, server}, mode) {
 
 async function verify(mode, fixture, admin) {
   const {browser, base, password, read} = fixture;
-  const {id, events, expected} = await closeAt(fixture, mode);
+  const {id, events, journal, expected} = await closeAt(fixture, mode);
+  if (mode === 'sent') assert.ok(journal.some(item => item.unit === first && item.revision === 'changed'));
   const writes = [...events.values()];
   if (mode === 'unsent') assert.ok(!writes.some(event => event.revision === 'changed'));
   if (mode === 'sent') {
@@ -139,7 +157,10 @@ async function verify(mode, fixture, admin) {
   }
   if (expected) assert.ok(writes.some(event => event.unit === first && event.kind === 'response' &&
     event.status === 201 && event.revision === (mode === 'confirmed' ? 'changed' : 'initial')));
+  // Two exports are two transactions. Compare the same snapshot and fail if another write races them.
+  const sequence = await drainUnitWrites(fixture.server, mode + '-before');
   const result = await confirmedRows({base, group, ...admin});
+  assert.equal(await drainUnitWrites(fixture.server, mode + '-after'), sequence, 'Unit changed during export');
   const own = [...result].filter(([, row]) => row.loginname === user(mode));
   assert.ok(own.every(([, row]) => row.bookletname === booklet && [first, second].includes(row.unitname)));
   const units = new Map(own.map(([, row]) => [row.unitname, row]));
@@ -172,7 +193,7 @@ async function verify(mode, fixture, admin) {
   } finally {
     await page.close();
   }
-  return {mode, databaseChecked: true, reopenedPlayerChecked: true, secondVisible: !['sent', 'unsent'].includes(mode), heldAtServer: mode === 'sent', writes, rows: own.map(([key, row]) =>
+  return {mode, journal, expected, databaseChecked: true, reopenedPlayerChecked: true, secondVisible: !['sent', 'unsent'].includes(mode), heldAtServer: mode === 'sent', writes, rows: own.map(([key, row]) =>
     ({key, unit: row.unitname, state: Boolean(row.laststate), parts: row.responses.map(part => part.id)}))};
 }
 

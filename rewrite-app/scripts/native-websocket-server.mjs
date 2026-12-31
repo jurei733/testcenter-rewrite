@@ -9,6 +9,14 @@ const heldAcks=new Map();
 let disconnected = false;
 let stallNextRestore = false;
 let stalledAnswerPath;
+// A browser may close the socket while the real API handler is still saving.
+// The deliberately held request above the handler cannot commit and is excluded.
+const unitWrites = new Set();
+let unitSequence = 0;
+async function drainUnitWrites(tag) {
+  while (unitWrites.size) await Promise.all([...unitWrites]);
+  process.send?.({nativeUnitDrained: tag, unitSequence});
+}
 server.prependListener('connection', socket => {
   if (disconnected) socket.destroy();
 });
@@ -43,7 +51,13 @@ server.on('request',(request,response)=>{
    response.once('close',()=>{if(heldAcks.get(record.phase)===value)heldAcks.delete(record.phase);});process.send?.({nativeWsAckHeld:ackPhase});return;
   }
  }
- apiRequest.call(server,request,response);
+ const operation = apiRequest.call(server, request, response);
+ if (['PUT', 'PATCH'].includes(request.method) && /^\/test\/\d+\/unit\/[^/]+\/(response|state)$/.test(path)) {
+  unitSequence++;
+  unitWrites.add(operation);
+  const done = () => unitWrites.delete(operation);
+  void operation.then(done, done);
+ }
 });
 server.prependListener('upgrade',(request,socket)=>{
  process.send?.({nativeWsUpgrade:{phase,path:new URL(request.url,'http://owned.invalid').pathname}});
@@ -55,6 +69,7 @@ server.on('request',(request,response)=>{
   response.once('finish',()=>process.send?.({nativeWsPoll:{phase,path,status:response.statusCode}}));
 });
 process.on('message',message=>{
+ if (message?.nativeDrainUnits) void drainUnitWrites(message.nativeDrainUnits);
  if (message?.nativeStallAnswer) {
   stalledAnswerPath = message.nativeStallAnswer;
   process.send?.({nativeAnswerReady: stalledAnswerPath});
