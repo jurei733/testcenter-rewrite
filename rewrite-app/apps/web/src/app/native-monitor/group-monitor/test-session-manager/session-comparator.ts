@@ -23,24 +23,23 @@ function dataComparator(key: keyof TestSession['data'], direction: number): Sess
   return (a, b) => {
     const left = a.data[key] ?? missing;
     const right = b.data[key] ?? missing;
-    if (left === right || typeof left === 'object' || typeof right === 'object') return 0;
-    // Keep text on the hot path. Legacy numeric IDs also sort as text.
-    const leftText = typeof left === 'number' ? left.toString(10) : left;
-    const rightText = typeof right === 'number' ? right.toString(10) : right;
-    return leftText.localeCompare(rightText) * direction;
+    if (typeof left === 'string' && typeof right === 'string') return left.localeCompare(right) * direction;
+    if (typeof left === 'object' || typeof right === 'object') return 0;
+    // Older clients may send numeric IDs. Sort them as text too.
+    return String(left).localeCompare(String(right)) * direction;
   };
 }
 
 /** Choose the column once per sort. The caller owns the array and the live selection. */
-export function sessionComparator(sort: Sort, isChecked: (session: TestSession) => boolean): SessionComparator {
+export function sessionComparator(sort: Sort, selection: {isChecked(session: TestSession): boolean}): SessionComparator {
   const direction = sort.direction === 'asc' ? 1 : -1;
   switch (sort.active) {
     case 'personLabel': return loginComparator(direction);
     case 'timestamp': return (a, b) => (a.data.timestamp - b.data.timestamp) * direction;
     case '_checked':
       return (a, b) => {
-        const left = isChecked(a);
-        return left === isChecked(b) ? 0 : left ? -direction : direction;
+        const left = selection.isChecked(a);
+        return left === selection.isChecked(b) ? 0 : left ? -direction : direction;
       };
     case '_superState':
       return (a, b) => (TestSessionsSuperStates.indexOf(a.state) - TestSessionsSuperStates.indexOf(b.state)) * direction;

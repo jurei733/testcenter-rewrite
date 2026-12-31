@@ -479,7 +479,7 @@ export class TestSessionManager {
   }
 
   sortSessions(sort: Sort, sessions: TestSession[]): TestSession[] {
-    return sessions.sort(sessionComparator(sort, session => this.isChecked(session)));
+    return sessions.sort(sessionComparator(sort, this));
   }
 
   isChecked(session: TestSession): boolean {
