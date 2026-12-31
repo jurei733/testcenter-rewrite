@@ -5,8 +5,8 @@ import {Client} from 'pg';
 // The test server and the export use the same domain projection. Check the
 // stored record independently, before the next login can write anything.
 async function readRecord({sqliteFile, postgresUrl}, id, name) {
-  const sql = 'SELECT u.unit_json FROM original_native_units u JOIN original_test_numbers t ' +
-    'ON t.test_run_id = u.test_run_id WHERE t.test_number = $1 AND u.unit_name = $2';
+  const sql = 'SELECT u.unit_json FROM original_test_numbers t LEFT JOIN original_native_units u ' +
+    'ON t.test_run_id = u.test_run_id AND u.unit_name = $2 WHERE t.test_number = $1';
   if (postgresUrl) {
     const client = new Client({connectionString: postgresUrl});
     await client.connect();
@@ -22,15 +22,27 @@ async function readRecord({sqliteFile, postgresUrl}, id, name) {
   } finally {database.close();}
 }
 
-export async function checkStoredResponse(fixture, id, first, parts, expected) {
+export async function checkStoredResponse(fixture, id, first, exported, expected) {
   const rows = await readRecord(fixture, id, first);
-  assert.equal(rows.length, 1, 'Expected one stored first Unit');
+  assert.equal(rows.length, 1, 'Unknown test number or duplicate stored unit');
+  if (rows[0].unit_json === null) {
+    // A quick close can precede the very first automatic write on an untouched
+    // unit. A confirmed state or response must already be present in the export.
+    assert.equal(expected, null, 'Missing the unit with the confirmed answer');
+    assert.equal(exported, undefined, 'Exported unit missing from storage');
+    return 'absent';
+  }
   const unit = JSON.parse(rows[0].unit_json);
   assert.equal(unit.unitName, first);
   const byId = Object.fromEntries(unit.parts.map(part => [part.id, part.content]));
   assert.equal(Object.keys(byId).length, unit.parts.length);
-  if (expected) assert.deepEqual(byId, parts, 'Stored answer differs from CSV and JSON');
-  else assert.ok(!byId.answers?.includes('VALUE_CHANGED'));
+  const parts = exported?.responses ?? [];
+  assert.equal(new Set(parts.map(part => part.id)).size, parts.length);
+  assert.deepEqual(byId, Object.fromEntries(parts.map(part => [part.id, part.content])),
+    'Stored answer differs from CSV and JSON');
+  if (expected === null) assert.ok(!byId.answers?.includes('VALUE_CHANGED'));
+  else assert.ok(byId.answers, 'Missing confirmed answer part');
+  return 'present';
 }
 
 export async function checkReopenedPlayer(page, field, expected) {

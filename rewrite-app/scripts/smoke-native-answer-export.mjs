@@ -207,7 +207,7 @@ async function verify(mode, fixture, admin) {
     for (const [, row] of own) assert.ok(!row.responses.some(part => part.content?.includes('VALUE_CHANGED')));
   }
 
-  await checkStoredResponse(fixture, id, first, parts, expected);
+  const firstStored = await checkStoredResponse(fixture, id, first, units.get(first), expected);
 
   // Read the same test through a fresh login, without the previous browser's local journal.
   const page = await browser.newPage();
@@ -221,7 +221,7 @@ async function verify(mode, fixture, admin) {
   } finally {
     await page.close();
   }
-  return {mode, journal, expected, databaseChecked: true, reopenedPlayerChecked: true, secondVisible: !heldAtServer && mode !== 'unsent',
+  return {mode, journal, expected, firstStored, databaseChecked: true, reopenedPlayerChecked: true, secondVisible: !heldAtServer && mode !== 'unsent',
     heldAtServer, retryCompletedAtServer: mode === 'retry', writes, rows: own.map(([key, row]) =>
     ({key, unit: row.unitname, state: Boolean(row.laststate), parts: row.responses.map(part => part.id)}))};
 }
