@@ -208,6 +208,17 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-bulk', seed,
         issued.push({keyword, command: ids[0], ids: body.testIds.map(String)});
       };
       await chooseBoth();
+      const sessionOrder = () => monitor.locator('tc-test-session').evaluateAll(rows =>
+        rows.map(row => row.getAttribute('data-test-id')));
+      const ascending = [first.id, second.id, decoy.id, pendingId];
+      assert.deepEqual(await sessionOrder(), ascending);
+      const loginColumn = monitor.locator('th[mat-sort-header="personLabel"]');
+      await loginColumn.click();
+      await monitor.locator('th[mat-sort-header="personLabel"][aria-sort="descending"]').waitFor();
+      assert.deepEqual(await sessionOrder(), ascending.slice().reverse());
+      await monitor.getByRole('button', {name: 'Nach Auswahl sortieren', exact: true}).click();
+      await monitor.locator('th.selection-header[aria-sort="ascending"]').waitFor();
+      assert.deepEqual((await sessionOrder()).slice(0, 2).sort(), selected);
       await command('GM_pause_button', 'pause');
       for (const actor of [first, second]) {
         await monitor.locator('tc-test-session.paused[data-test-id="' + actor.id + '"]').waitFor();
@@ -215,6 +226,10 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-bulk', seed,
       }
       assert.equal((await read('/test/' + decoy.id, decoy.token)).laststate.CONTROLLER, 'RUNNING');
 
+      assert.deepEqual((await sessionOrder()).slice(0, 2).sort(), selected);
+      await loginColumn.click();
+      assert.deepEqual(await sessionOrder(), ascending);
+      assert.deepEqual(await checked(), selected);
       stage = 'native selected lock and durable actor attribution';
       await clearBoth();
       await chooseBoth();

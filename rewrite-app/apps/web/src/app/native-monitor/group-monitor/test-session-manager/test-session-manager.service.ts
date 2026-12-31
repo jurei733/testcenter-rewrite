@@ -22,9 +22,9 @@ import {
   type TestSessionFilter,
   type TestSessionFilterList,
   type TestSessionFilterListEntry,
-  type TestSessionSetStat,
-  TestSessionsSuperStates
+  type TestSessionSetStat
 } from '../group-monitor.interfaces';
+import { sessionComparator } from './session-comparator';
 import { BookletUtil } from '../booklet/booklet.util';
 import { GROUP_MONITOR_CONFIG } from '../group-monitor.config';
 import type { TestSessionByDataTestId } from './test-session-manager.interfaces';
@@ -479,70 +479,7 @@ export class TestSessionManager {
   }
 
   sortSessions(sort: Sort, sessions: TestSession[]): TestSession[] {
-    return sessions
-      .sort((session1, session2) => {
-        const sortDirectionFactor = (sort.direction === 'asc' ? 1 : -1);
-        if (sort.active === 'personLabel') {
-          const a = session1.data;
-          const b = session2.data;
-          const loginA = a.loginName ?? a.personLabel ?? '';
-          const loginB = b.loginName ?? b.personLabel ?? '';
-          if (loginA !== loginB) {
-            const loginOrder = loginA.localeCompare(loginB) || (loginA < loginB ? -1 : 1);
-            return loginOrder * sortDirectionFactor;
-          }
-          return (a.code ?? '').localeCompare(b.code ?? '') ||
-            (a.nameSuffix ?? '').localeCompare(b.nameSuffix ?? '');
-        }
-        if (sort.active === 'timestamp') {
-          return (session1.data.timestamp - session2.data.timestamp) * sortDirectionFactor;
-        }
-        if (sort.active === '_checked') {
-          const session1isChecked = this.isChecked(session1);
-          const session2isChecked = this.isChecked(session2);
-          if (!session1isChecked && session2isChecked) {
-            return 1 * sortDirectionFactor;
-          }
-          if (session1isChecked && !session2isChecked) {
-            return -1 * sortDirectionFactor;
-          }
-          return 0;
-        }
-        if (sort.active === '_superState') {
-          return (TestSessionsSuperStates.indexOf(session1.state) -
-            TestSessionsSuperStates.indexOf(session2.state)) * sortDirectionFactor;
-        }
-        if (sort.active === '_currentBlock') {
-          const s1curBlock = session1.current?.ancestor?.blockId ?? 'zzzzzzzzzz';
-          const s2curBlock = session2.current?.ancestor?.blockId ?? 'zzzzzzzzzz';
-          return s1curBlock.localeCompare(s2curBlock) * sortDirectionFactor;
-        }
-        if (sort.active === '_currentUnit') {
-          const s1currentUnit = session1.current?.unit?.label ?? 'zzzzzzzzzz';
-          const s2currentUnit = session2.current?.unit?.label ?? 'zzzzzzzzzz';
-          return s1currentUnit.localeCompare(s2currentUnit) * sortDirectionFactor;
-        }
-        if (sort.active.startsWith('bookletState:')) {
-          const bookletState = sort.active.replace('bookletState:', '');
-          const label = (session: TestSession): string =>
-            TestSessionUtil.bookletStateLabel(session, bookletState) ?? 'zzzzzzzzzz';
-          const a = label(session1);
-          const b = label(session2);
-          return a.localeCompare(b) * sortDirectionFactor;
-        }
-        let valA = session1.data[sort.active as keyof typeof session1.data] ?? 'zzzzzzzzzz';
-        let valB = session2.data[sort.active as keyof typeof session2.data] ?? 'zzzzzzzzzz';
-        if (typeof valA === 'number') {
-          valA = valA.toString(10);
-        }
-        if (typeof valB === 'number') {
-          valB = valB.toString(10);
-        }
-        if ((typeof valA === 'object') || (typeof valB === 'object')) {
-          return 0;
-        }
-        return valA.localeCompare(valB) * sortDirectionFactor;
-      });
+    return sessions.sort(sessionComparator(sort, session => this.isChecked(session)));
   }
 
   isChecked(session: TestSession): boolean {

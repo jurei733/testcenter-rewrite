@@ -36,6 +36,7 @@ Check the web build statistics and the actual browser route before retiring olde
 
 | Entry | Follow from the component to the decision | First check after building |
 |---|---|---|
+| Monitor sort | `native-monitor/group-monitor/test-session-manager/session-comparator.ts` chooses the column and the order within a login. `TestSessionManager.sortSessions` sorts the filtered array in place and owns selection. | `node --test --test-name-pattern='monitor sorts|Booklet-state values' scripts/native-monitor-lifecycle.test.mjs` |
 | Group monitor, commands | `native-monitor/group-monitor/group-monitor.component.ts` loads a profile. Its template reads `hiddenControls` only after a successful load. | `node --test scripts/native-monitor-lifecycle.test.mjs`, then `npm run smoke:ui:monitor-profile-upload:built` |
 | Test booklet, navigation | `native-participant/test-controller/services/test-controller.service.ts` checks completeness and invokes navigation. Keep time and save barriers in the service. | `npm run smoke:ui:test-controller:built` |
 | Test booklet, pending input | Follow `native-unit-restore.ts` and `original-unit-record.ts` through the independent clocks. Confirm in response exports after a new login. | `node --test scripts/native-unit-restore.test.mjs`, then `npm run smoke:ui:native-answer-export:built` |
