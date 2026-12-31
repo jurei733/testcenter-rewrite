@@ -266,6 +266,26 @@ test('monitor commands stay hidden until the profile for the active group is rea
   f.params.next({'group-name':'A'});
   assert.equal(hiddenControls().size, 0);
 });
+test('compact and full monitor views keep pause and resume independent of layout and stale profile replies', t => {
+  const f = componentFixture();
+  t.after(() => f.component.ngOnDestroy());
+  const {hiddenControls} = f.component;
+  f.params.next({'group-name': 'A', 'profile-id': 'small'});
+  const previous = f.profiles.get('small');
+  previous.next(profile({view: 'small'}));
+  assert.equal(f.component.displayOptions.view, 'small');
+  assert.deepEqual([...hiddenControls()], []);
+  f.params.next({'group-name': 'A', 'profile-id': 'full'});
+  assert.equal(hiddenControls(), null);
+  f.profiles.get('full').next(profile({view: 'full', hiddenControls: 'pause'}));
+  previous.next(profile({view: 'small', hiddenControls: 'resume'}));
+  assert.equal(f.component.displayOptions.view, 'full');
+  assert.deepEqual([...hiddenControls()], ['pause']);
+  f.params.next({'group-name': 'A', 'profile-id': 'compact'});
+  f.profiles.get('compact').next(profile({view: 'small', hiddenControls: 'resume'}));
+  assert.deepEqual([...hiddenControls()], ['resume']);
+});
+
 test('a profile failure leaves the group disconnected and a later route can recover',()=>{
  const f=componentFixture();f.params.next({'group-name':'A','profile-id':'bad'});f.profiles.get('bad').error(Error('Owned failure'));assert.deepEqual(f.connected,[]);assert.equal(f.component.messages.at(-1).level,'error');f.params.next({'group-name':'B'});assert.deepEqual(f.connected,['B']);f.component.ngOnDestroy();
 });
@@ -961,6 +981,7 @@ test('native monitor keeps seconds, the strict idle boundary and controller prio
     { testState, timestamp: (now - ageMs) / 1000 }, { error: 'missing-file' }
   ).state;
 
+  assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 299_999), 'connection_websocket');
   assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 300_000), 'connection_websocket');
   assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 300_001), 'idle');
   assert.equal(state({ CONNECTION: 'POLLING' }, NaN), 'connection_polling');

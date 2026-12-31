@@ -1,26 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import "@angular/compiler";
+import { loadWebModule } from "./test-web-module.mjs";
 
-const file = "../apps/web/src/app/runtime-view.facade.ts";
-const ast = ts.createSourceFile(file, readFileSync(new URL(file, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
-const facade = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "RuntimeViewFacade");
-assert.ok(facade);
-const names = ["issueMonitorGoto", "issueMonitorBatchCommand", "selectNextMonitorBlockAfterGoto",
-  "findMonitorTarget", "monitorGotoRestoration", "monitorBatchNavigationPlan", "clearMonitorUnitFilterBeforeGoto"];
-const methods = names.map(name => {
-  const method = facade.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(ast) === name);
-  assert.ok(method, `Execute actual production method ${name}`);
-  return method.getText(ast);
-});
-const readers = ts.createSourceFile("readers.ts", readFileSync(new URL("../apps/web/src/app/rewrite-app-shell.readers.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
-const parser = readers.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(declaration => declaration.name.getText(readers) === "parseJsonDocument"));
-assert.ok(parser);
-const compiled = ts.transpileModule(`${parser.getText(readers)}\nexport class SelectionFacade { ${methods.join("\n")} }`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-}).outputText;
-const { SelectionFacade } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
+const { RuntimeViewFacade } = await loadWebModule(new URL("../apps/web/src/app/", import.meta.url), "runtime-view.facade");
 
 const targets = prefix => ["first", "second"].map(blockKey => ({ blockKey, blockLabel: blockKey,
   targetUnitKey: `${prefix}-${blockKey}`, unitKeys: [`${prefix}-${blockKey}`, `${prefix}-${blockKey}-alias`] }));
@@ -29,7 +12,9 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 
 function fixture({ automatic = true, accepted = ["a", "b"] } = {}) {
   const runs = [run("a"), run("b")], pending = deferred(), requests = [], actions = [];
-  const view = Object.assign(new SelectionFacade(), {
+  // Supply the view state without instantiating Angular services. All methods
+  // (including private helpers) come from the production prototype.
+  const view = Object.create(RuntimeViewFacade.prototype, Object.getOwnPropertyDescriptors({
     runtime: { monitorTargetUnitKey: "a-first", monitorTimeSeconds: "120", openRunUnitFilter: "a-second",
       openRunsView: JSON.stringify({ items: runs }) },
     activeMonitorProfile: { settings: { autoselectNextBlock: automatic ? "yes" : "no" } },
@@ -53,7 +38,7 @@ function fixture({ automatic = true, accepted = ["a", "b"] } = {}) {
           failures: testRunIds.filter(id => !accepted.includes(id)).map(testRunId => ({ testRunId })) };
       }
     }
-  });
+  }));
   return { view, pending, requests, actions };
 }
 

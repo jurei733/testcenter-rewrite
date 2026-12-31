@@ -63,3 +63,26 @@ test('server writes and browser recovery agree per answer part, independently of
   assert.deepEqual(wire, before);
  }
 });
+
+test('state clocks start at zero and accept only strictly newer per-key updates on write and recovery', () => {
+  const input = {
+    testRunId: 'run', participantSessionId: 'person', tenantId: 'tenant', workspaceId: 'workspace',
+    contentReleaseId: 'release', unitName: 'unit'
+  };
+  const initial = createOriginalUnitRecord(input, 'ORIGINAL');
+  const body = {newState: [
+    {key: 'zero', content: 'ignored', timeStamp: 0},
+    {key: 'negative', content: 'ignored', timeStamp: -1},
+    {key: 'answer', content: 'old', timeStamp: 1},
+    {key: 'answer', content: 'accepted', timeStamp: 2},
+    {key: 'answer', content: 'tie', timeStamp: 2},
+    {key: 'answer', content: 'older', timeStamp: 1}
+  ]};
+  const {unit} = patchOriginalUnitState(input, initial, body);
+  assert.equal(initial.stateInitialized, false);
+  assert.equal(unit.stateInitialized, true);
+  assert.deepEqual(unit.state, {answer: 'accepted'});
+  assert.deepEqual(unit.stateClocks, {zero: 0, negative: 0, answer: 2});
+  const wire = {state: {}, dataParts: {}, nativeClocks: {version: 1, stateClocks: {}, partClocks: {}}};
+  assert.deepEqual(restore(wire, [entry('state', body)], 'ORIGINAL').state, unit.state);
+});
