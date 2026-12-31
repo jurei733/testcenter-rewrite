@@ -50,8 +50,12 @@ async function inspect(browser, base, start, target) {
     const expected = admin ? 'original-admin-login.component.ts' : 'native-participant/native-participant-entry.component.ts';
     assert.ok(modules.has(prefix + expected), start + ' should load ' + expected);
     if (admin) assert.ok(modules.has(prefix + 'ops-view.facade.ts'));
+    const codingEngine = modules.has('node_modules/@iqb/responses/index.js');
+    const runController = modules.has(prefix + 'native-participant/test-controller/services/test-controller.service.ts');
+    assert.equal(codingEngine, !admin, start + ' should load the coding engine only on participant entry');
+    assert.equal(runController, false, start + ' must leave the run controller lazy');
     const facades = [...modules].filter(file => file.endsWith('-view.facade.ts')).sort();
-    return {start, target, admin, scripts, entries, facades};
+    return {start, target, admin, scripts, entries, facades, codingEngine, runController};
   } finally {
     await page.close();
   }

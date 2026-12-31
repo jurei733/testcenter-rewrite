@@ -1,3 +1,6 @@
+// Load the synchronous coding engine with this lazy entry. Initializing it on
+// the first booklet click delays the player. The run controller stays lazy.
+import '@iqb/responses';
 import type {OriginalAccessSet} from '@testcenter-rewrite-app/contracts/original-session';
 import {NativeThemeContext} from '../native-theme-context.service';
 import {NativeAssetContext} from '../native-asset-context.service';
