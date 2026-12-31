@@ -10,9 +10,9 @@ import {browserMonitor, exportReport, measure, monitorSession, sessions} from '.
 import {versionedExport} from './versioned-export.mjs';
 import {order, summarize} from './analysis.mjs';
 
-const {values} = parseArgs({options: Object.fromEntries(
+const {values} = parseArgs({options: {'stored-bytes': {type: 'boolean'}, ...Object.fromEntries(
   ['reference', 'candidate', 'iqb', 'out', 'size', 'http', 'web', 'imports', 'groups', 'reports', 'group', 'monitor-web']
-    .map(key => [key, {type: 'string'}]))});
+    .map(key => [key, {type: 'string'}]))}});
 assert.ok(values.reference && values.candidate && values.iqb && values.out,
   'Specify --reference and --candidate (built rewrite-app directories), --iqb (19.2.0 checkout) and fresh --out');
 const roots = {reference: resolve(values.reference), candidate: resolve(values.candidate)};
@@ -39,7 +39,8 @@ const capacity = counts.http + counts.web + 4 +
   (counts.groups ? (counts.groups + 2) * groups.reduce((n, name) => n + width(name), 0) : 0);
 const {sets, codes, reference} = await samples(values.iqb, capacity);
 const builds = async () => ({reference: await identity(roots.reference), candidate: await identity(roots.candidate)});
-const inputs = {driver: await driverDigest(), builds: await builds(), counts, sizes, groups, reference, archives: sets.map(set => set.sha256),
+const repeatedBytes = values['stored-bytes'] ? 'stored' : 'download';
+const inputs = {repeatedBytes, driver: await driverDigest(), builds: await builds(), counts, sizes, groups, reference, archives: sets.map(set => set.sha256),
   runtime: {node: process.version, os: platform(), release: release(), memory: totalmem(),
     architecture: arch(), cpu: cpus()[0].model, cores: cpus().length}};
 await mkdir(output, {mode: 0o700});
@@ -65,7 +66,8 @@ for (const size of sizes) {
       }
     }
     const selected = sets.slice(0, size === 11 ? 1 : 2);
-    async function load(api) {
+    const names = selected.flatMap(set => set.entries.map(entry => entry.type + '/' + entry.name));
+    async function load(api, repeated = false) {
       const workspace = await openWorkspace(api);
       if (size === 141) await upload(api, workspace, sets[0]);
       const {metrics, result} = await measure(api, async () => {
@@ -75,7 +77,8 @@ for (const size of sizes) {
         const list = await catalog(api, workspace);
         return {report, list, uploadMs: ready - start, catalogMs: performance.now() - ready};
       });
-      const files = await verifyFiles(api, workspace, selected, result.list);
+      const stored = repeated && repeatedBytes === 'stored' ? await api.storedDigests(names) : undefined;
+      const files = await verifyFiles(api, workspace, selected, result.list, stored);
       return {metrics: {...metrics, uploadMs: result.uploadMs, catalogMs: result.catalogMs},
         workspace, files, report: result.report};
     }
@@ -135,7 +138,7 @@ for (const size of sizes) {
       await retire(api, workspace);
     }
     await pairs('import', counts.imports, async api => {
-      const {workspace, files, report, metrics} = await load(api);
+      const {workspace, files, report, metrics} = await load(api, true);
       const digest = await verifyBooklets(api, workspace);
       await retire(api, workspace);
       assert.deepEqual(files, left.files);

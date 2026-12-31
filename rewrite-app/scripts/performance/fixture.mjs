@@ -72,7 +72,7 @@ export async function catalog(api, workspace) {
   return (await request(api, 'GET', workspace.path + '/files', workspace.token)).json();
 }
 
-export async function verifyFiles(api, workspace, sets, files) {
+export async function verifyFiles(api, workspace, sets, files, stored) {
   const {path, token} = workspace;
   const pending = new Map(sets.flatMap(set => set.entries.map(file => [file.name, file])));
   const rows = [];
@@ -82,8 +82,8 @@ export async function verifyFiles(api, workspace, sets, files) {
       assert.ok(expected && pending.delete(entry.name), entry.name);
       assert.equal(type, expected.type);
       const url = path + '/file/' + encodeURIComponent(type) + '/' + encodeURIComponent(entry.name);
-      const {bytes} = await request(api, 'GET', url, token);
-      assert.equal(sha256(bytes), sha256(expected.bytes), entry.name);
+      const digest = stored ? stored.get(type + '/' + entry.name) : sha256((await request(api, 'GET', url, token)).bytes);
+      assert.equal(digest, sha256(expected.bytes), entry.name);
       rows.push(entry);
     }
   }

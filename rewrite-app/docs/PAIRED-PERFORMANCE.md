@@ -31,6 +31,8 @@ npm run performance:compare -- --iqb "$IQB192" --reference "$BEFORE" --candidate
   --size 11 --http 24 --reports 100 --web 0 --imports 0 --groups 0
 ```
 
+For long import series `--stored-bytes` still downloads every file during initial setup. For each additional import it checks every file against the SHA-256 digest of the bytes committed to PostgreSQL using an independent connection. This fixture stores its individual source documents as base64 data URLs. Missing, duplicate or unrecognized files fail the check. The HTTP catalog, report and booklet checks still run for each archive. Use the same verification mode on both sides and across repetitions.
+
 Retain failed attempts. A successful process exit by default means completed data collection and successful functional assertions. `review.json` lists timed measurements that need more evidence. Set `REQUIRE_PERFORMANCE_EVIDENCE=true` for a nonzero exit on any unresolved timing in the selected scenarios. Never use a selection as proof of the complete matrix.
 
 The first two pairs (one for import) warm the systems. Alternating balanced blocks reduce order bias. In `summary.json` each time series has the two medians and the paired median relative loss. The tail compares the ratio of 90th percentiles. Positive values are worse. Throughput is inverted before analysis. Whole pairs are resampled 2,000 times with a repeatable seed. The 5th and 95th percentiles are one-sided bounds. Below 48 pairs for median or 100 for tail the result is insufficient. An upper bound of 2% or more for median or 5% or more for tail remains inconclusive. A positive lower bound flags a slowdown even below those levels.

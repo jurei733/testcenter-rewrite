@@ -154,7 +154,21 @@ export async function withLab(roots, run) {
         finally {await db.end();}
         await control.query('CHECKPOINT');
       }
-      services.push(Object.assign(api, {side, snapshot, reclaim}));
+      // Only for the original IQB fixture. This query runs outside the timing
+      // window and sees the committed bytes through an independent connection.
+      async function storedDigests(names) {
+        const db = new Client({connectionString: url(side)});
+        await db.connect();
+        try {
+          const {rows} = await db.query(
+            "SELECT file_name, encode(sha256(decode(split_part(source_document_text, ',', 2), 'base64')), 'hex') AS digest " +
+            "FROM source_packages WHERE file_name=ANY($1::text[]) AND source_document_text LIKE 'data:%;base64,%'",
+            [names]);
+          assert.equal(rows.length, names.length);
+          return new Map(rows.map(row => [row.file_name, row.digest]));
+        } finally {await db.end();}
+      }
+      services.push(Object.assign(api, {side, snapshot, reclaim, storedDigests}));
     }
     const [cores, memory, server, architecture] = JSON.parse(docker('info', '--format',
       '[{{.NCPU}},{{.MemTotal}},{{json .ServerVersion}},{{json .Architecture}}]'));
