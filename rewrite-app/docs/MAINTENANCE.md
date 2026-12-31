@@ -34,6 +34,10 @@ The older URLs `/participant`, `/runtime`, `/workspace` and `/content` redirect 
 `/operator-start`. A class referenced in a test need not be the class used by that page.
 Check the web build statistics and the actual browser route before retiring older code.
 
+Build with `npm run build:core` and `npm run build:web -- --stats-json`. Set `UI_SMOKE_ARTIFACT_DIR` to a fresh directory, then run `node scripts/inspect-former-views.mjs`. The anonymous browser test follows four former paths, their destinations and direct or bookmarked sign-in. It checks the visible form, final URL and V8 coverage of the downloaded scripts against the matching build. Module membership in an executed chunk is not proof every class ran.
+
+The four former `*-view.facade.ts` files for runtime, participant, workspace and content were absent from the production build at `02ee7222`. Keep them pending review. The participant facade still supports older component sources and save tests. The others have direct consumers in `monitor-goto-selection.test.mjs`, `custom-text-value-reference.test.mjs` or `operator-run-links.test.mjs`. Check each test for an equivalent live-path replacement and confirm external use before proposing removal. The service worker still processes participant save messages independently of route redirects. Keep the public bookmarks and the worker storage format stable.
+
 | Entry | Follow from the component to the decision | First check after building |
 |---|---|---|
 | Monitor sort | `native-monitor/group-monitor/test-session-manager/session-comparator.ts` chooses the column and the order within a login. `TestSessionManager.sortSessions` sorts the filtered array in place and owns selection. | `node --test --test-name-pattern='monitor sorts|Booklet-state values' scripts/native-monitor-lifecycle.test.mjs` |
