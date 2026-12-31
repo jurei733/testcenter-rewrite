@@ -102,28 +102,31 @@ export const sourcePackageRetryImportPattern = createRoutePattern(
   productionApiRoutes.workspace.retrySourcePackageImport
 );
 
-const responseCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportResponseCsv
-);
-
-const originalResultArchiveExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportOriginalResultArchive
-);
-
-const logCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportLogCsv
-);
-
-const reviewCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportReviewCsv
-);
-
+// These workspace downloads accept GET (including normalized HEAD) and a
+// read-only POST with an explicit selection. All other POSTs keep their own access policy.
 export const resultExportRoutes = [
-  ["responses.csv", responseCsvExportPattern, productionApiRoutes.workspace.exportResponseCsv],
-  ["logs.csv", logCsvExportPattern, productionApiRoutes.workspace.exportLogCsv],
-  ["reviews.csv", reviewCsvExportPattern, productionApiRoutes.workspace.exportReviewCsv],
-  ["original-results.zip", originalResultArchiveExportPattern, productionApiRoutes.workspace.exportOriginalResultArchive]
+  ["responses", productionApiRoutes.workspace.exportResponseCsv],
+  ["logs", productionApiRoutes.workspace.exportLogCsv],
+  ["reviews", productionApiRoutes.workspace.exportReviewCsv],
+  ["archive", productionApiRoutes.workspace.exportOriginalResultArchive],
+  ["systemChecks", productionApiRoutes.workspace.exportSystemCheckReportsCsv]
 ] as const;
+
+const resultExportsByFile = new Map(resultExportRoutes.map(([kind, template]) => {
+  const fileName = template.slice(template.lastIndexOf("/") + 1);
+  return [fileName, {kind, template, fileName, pattern: createRoutePattern(template)}] as const;
+}));
+
+if (resultExportsByFile.size !== resultExportRoutes.length) throw new Error("Duplicate result export file name.");
+
+export function matchResultExport(method: string, pathname: string) {
+  if ((method !== "GET" && method !== "POST") || !pathname.includes("/exports/")) return null;
+  const route = resultExportsByFile.get(pathname.slice(pathname.lastIndexOf("/") + 1));
+  const groups = route?.pattern.exec(pathname)?.groups;
+  return route && groups ? {route, groups, posted: method === "POST"} : null;
+}
+
+export type ResultExportMatch = ReturnType<typeof matchResultExport>;
 
 export const originalGroupResultsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalGroupResults);
 
@@ -171,10 +174,6 @@ export const systemCheckReportStatisticsPattern = createRoutePattern(
 
 export const systemCheckReportImportPattern = createRoutePattern(
   productionApiRoutes.workspace.importSystemCheckReport
-);
-
-export const systemCheckReportCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportSystemCheckReportsCsv
 );
 
 export const systemCheckReportJsonExportPattern = createRoutePattern(

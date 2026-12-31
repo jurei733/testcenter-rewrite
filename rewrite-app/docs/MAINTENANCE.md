@@ -43,7 +43,7 @@ Check the web build statistics and the actual browser route before retiring olde
 | Test booklet, pending input | Follow `native-unit-restore.ts` and `original-unit-record.ts` through the independent clocks. Confirm in response exports after a new login. | `node --test scripts/native-unit-restore.test.mjs`, then `npm run smoke:ui:native-answer-export:built` |
 | Administration, warning | `original-application-settings-controller.ts` sends only edited fields. The compatible configuration endpoint also accepts wall-clock components through `native-app-config.ts`. | `node --test scripts/original-settings-controller.test.mjs` |
 | Administration, login | `ops-view.component.ts` and `original-admin-login.component.ts` use `ops-view.facade.ts`. Preserve the owner of the authentication attempt during navigation. | `npm run smoke:ui:original-admin-login:built` |
-| Results, response export | `apps/api/src/http/result-exports.ts` selects an operation. Check the report projection in `packages/application/src/reporting/workspace-responses.ts`. | `npm run test:original-results:built` |
+| Results, response export | `apps/api/src/http/route-patterns.ts` matches the five read-only downloads for metrics, access and dispatch. `result-exports.ts` reads group keys, `system-checks.ts` reads check IDs. See `packages/application/src/reporting/workspace-responses.ts` for projection and `scripts/result-export-routes.test.mjs` for HTTP behavior. | `npm run test:original-results:built` |
 
 For changes to these paths, [compare complete builds in pairs](PAIRED-PERFORMANCE.md).
 Keep both the original starting commit and the last verified commit as references.

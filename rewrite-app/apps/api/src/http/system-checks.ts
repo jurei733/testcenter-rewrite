@@ -27,7 +27,7 @@ import {
 import {
   systemCheckDetailPattern,
   systemCheckListPattern,
-  systemCheckReportCsvExportPattern,
+  type ResultExportMatch,
   systemCheckReportExportPattern,
   systemCheckReportImportPattern,
   systemCheckReportJsonExportPattern,
@@ -42,6 +42,7 @@ import {
 } from "./workspace-access.js";
 
 type SystemChecksRequest = HttpRequest & {
+  resultExport: ResultExportMatch;
   services: Pick<FirstSliceServices, "adminAuth" | "systemCheck" | "workspaceAdminRead" | "workspaceResults">;
   runtime: WorkspaceReadAccess & { repository: SystemCheckRoleReader };
   readRequestJsonBody: <T>() => Promise<T>;
@@ -69,7 +70,7 @@ export async function handleSystemChecksHttp(input: SystemChecksRequest): Promis
   const systemCheckReportImportMatch =
     systemCheckReportImportPattern.exec(pathname);
   const systemCheckReportCsvExportMatch =
-    systemCheckReportCsvExportPattern.exec(pathname);
+    input.resultExport?.route.kind === "systemChecks" ? input.resultExport : null;
   const systemCheckReportJsonExportMatch =
     systemCheckReportJsonExportPattern.exec(pathname);
   const systemCheckReportExportMatch = systemCheckReportExportPattern.exec(pathname);
@@ -222,7 +223,7 @@ export async function handleSystemChecksHttp(input: SystemChecksRequest): Promis
     return true;
   }
 
-  const postedCheckSelection = request.method === "POST" && !!systemCheckReportCsvExportMatch?.groups;
+  const postedCheckSelection = systemCheckReportCsvExportMatch?.posted;
   if (
     (request.method === "GET" || postedCheckSelection) &&
     (systemCheckReportListMatch?.groups ||

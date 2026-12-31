@@ -102,7 +102,8 @@ import {
   participantSignOutPattern,
   participantTestLogListPattern,
   prepareStarterExitPattern,
-  resultExportRoutes,
+  matchResultExport,
+  type ResultExportMatch,
   resumeRunPattern,
   resumeSessionPattern,
   returnToStarterPattern,
@@ -132,7 +133,7 @@ import {
   studyMonitorRunCsvExportPattern,
   studyMonitorRunPattern,
   studyMonitorSummaryPattern,
-  studyMonitorUnitPattern, systemCheckReportCsvExportPattern,
+  studyMonitorUnitPattern,
   systemCheckReportExportPattern,
   systemCheckReportImportPattern,
   systemCheckReportJsonExportPattern,
@@ -1653,10 +1654,6 @@ const sendSystemCheckSpeedTestPackage = async (
   response.end("=");
 };
 
-const isSelectedResultExport = (method: string, pathname: string): boolean =>
-  method === "POST" && (systemCheckReportCsvExportPattern.test(pathname) ||
-    resultExportRoutes.some(([, pattern]) => pattern.test(pathname)));
-
 const ownedParticipantRouteChecks: Array<[string, RegExp]> = [
   ["GET", participantControllerContextPattern],
   ["POST", participantNativeCommandPattern],
@@ -1765,9 +1762,6 @@ const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["PATCH", reviewDetailPattern],
   ["DELETE", reviewDetailPattern],
   ["DELETE", deleteGroupResultsPattern],
-  ...resultExportRoutes.flatMap(([, pattern]): [string, RegExp][] => [
-    ["GET", pattern], ["POST", pattern]
-  ]),
   ["GET", activityCsvExportPattern],
   ["GET", participantTestLogListPattern],
   ["GET", contentReleaseListPattern],
@@ -1778,8 +1772,6 @@ const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["GET", systemCheckReportStatisticsPattern],
   ["DELETE", systemCheckReportListPattern],
   ["POST", systemCheckReportImportPattern],
-  ["GET", systemCheckReportCsvExportPattern],
-  ["POST", systemCheckReportCsvExportPattern],
   ["GET", systemCheckReportJsonExportPattern],
   ["GET", systemCheckReportExportPattern],
   ["GET", monitorOpenRunsPattern],
@@ -1788,14 +1780,18 @@ const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["POST", monitorRunCommandPattern]
 ];
 
-const isOperatorApiRequest = (method: string, pathname: string): boolean => {
-  return resolveOperatorAccessScope(method, pathname) !== null;
+const workspaceAccessScope = (groups: Record<string, string>): OperatorAccessScope | null => {
+  const tenantKey = decodeRouteGroup(groups.tenantKey);
+  const workspaceKey = decodeRouteGroup(groups.workspaceKey);
+  return tenantKey && workspaceKey ? { kind: "workspace", tenantKey, workspaceKey } : null;
 };
 
 const resolveOperatorAccessScope = (
   method: string,
-  pathname: string
+  pathname: string,
+  resultExport: ResultExportMatch
 ): OperatorAccessScope | null => {
+  if (resultExport) return workspaceAccessScope(resultExport.groups);
   if (method === "POST" && pathname === productionApiRoutes.platform.createTenant) {
     return { kind: "platform" };
   }
@@ -1834,13 +1830,7 @@ const resolveOperatorAccessScope = (
       continue;
     }
 
-    const tenantKey = decodeRouteGroup(match.groups.tenantKey);
-    const workspaceKey = decodeRouteGroup(match.groups.workspaceKey);
-    if (!tenantKey || !workspaceKey) {
-      return null;
-    }
-
-    return { kind: "workspace", tenantKey, workspaceKey };
+    return workspaceAccessScope(match.groups);
   }
 
   return null;
@@ -2145,10 +2135,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       request.url ?? "/",
       "http://127.0.0.1"
     ).pathname;
-    const routeLabel = resolveMetricsRouteLabel(
-      effectiveMethod,
-      requestPathname
-    );
+    const resultExport = matchResultExport(effectiveMethod, requestPathname);
+    const routeLabel = resolveMetricsRouteLabel(effectiveMethod, requestPathname, resultExport);
 
     response.setHeader("x-request-id", requestId);
     if (runtime.config.transportSecurity.hstsEnabled) {
@@ -2773,14 +2761,10 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (await handleAdminDirectoryHttp({ ...http, readRequestJsonBody, readOptionalRequestJsonBody })) return;
 
-      if (
-        runtime.config.operatorAuthRequired &&
-        isOperatorApiRequest(request.method, pathname)
-      ) {
-        const operatorAccessScope = resolveOperatorAccessScope(
-          request.method,
-          pathname
-        );
+      const operatorAccessScope = runtime.config.operatorAuthRequired
+        ? resolveOperatorAccessScope(request.method, pathname, resultExport)
+        : null;
+      if (operatorAccessScope) {
         const sessionToken = requireBearerToken(request, response);
         if (!sessionToken) {
           return;
@@ -2789,21 +2773,19 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         const { adminUser, roleAssignments } =
           await services.adminAuth.getCurrentSession({ sessionToken });
         operatorAdminUserIdByRequest.set(request, adminUser.adminUserId);
-        const adminAccessMode = operatorAccessScope
-          ? await resolveOperatorAdminAccess(
-              runtime.repository,
-              roleAssignments,
-              operatorAccessScope
-            )
-          : null;
-        const requiresWriteAccess = request.method !== "GET" && !isSelectedResultExport(request.method, pathname);
+        const adminAccessMode = await resolveOperatorAdminAccess(
+          runtime.repository,
+          roleAssignments,
+          operatorAccessScope
+        );
+        const requiresWriteAccess = request.method !== "GET" && !resultExport;
         const monitorRouteScope = resolveMonitorRouteScope(
           request.method,
           pathname
         );
         const monitorAccess =
           adminAccessMode !== "read_write" &&
-          operatorAccessScope?.kind === "workspace" &&
+          operatorAccessScope.kind === "workspace" &&
           monitorRouteScope
             ? await resolveMonitorOperatorAccess({
                 repository: runtime.repository,
@@ -2814,7 +2796,6 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
               })
             : null;
         if (
-          operatorAccessScope &&
           requiresWriteAccess &&
           adminAccessMode === "read_only" &&
           !monitorAccess
@@ -2831,7 +2812,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           );
           return;
         }
-        if (!operatorAccessScope || (!adminAccessMode && !monitorAccess)) {
+        if (!adminAccessMode && !monitorAccess) {
           sendError(
             response,
             403,
@@ -2843,9 +2824,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
                 "tenant_admin",
                 "workspace_admin"
               ],
-              scope: operatorAccessScope
-                ? describeOperatorAccessScope(operatorAccessScope)
-                : "unknown"
+              scope: describeOperatorAccessScope(operatorAccessScope)
             }
           );
           return;
@@ -2992,7 +2971,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           openRunsCsvExportMatch
         })) return;
 
-      if (await handleResultExportsHttp({ ...http, runtime, readRequestJsonBody })) return;
+      if (await handleResultExportsHttp({ ...http, runtime, readRequestJsonBody, resultExport })) return;
 
       if (await handleActivityExportHttp({ ...http, activityCsvExportMatch })) return;
 
@@ -3000,7 +2979,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (await handleReleasesHttp({ ...http, readRequestJsonBody })) return;
 
-      if (await handleSystemChecksHttp({ ...http, runtime, readRequestJsonBody })) return;
+      if (await handleSystemChecksHttp({ ...http, runtime, readRequestJsonBody, resultExport })) return;
 
       if (await handleParticipantEntryHttp({ ...http, runtime, readRequestJsonBody })) return;
 
