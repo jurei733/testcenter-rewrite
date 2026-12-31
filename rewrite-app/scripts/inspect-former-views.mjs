@@ -25,6 +25,10 @@ const shell = new Set(Object.keys(stats.outputs));
 async function inspect(browser, base, start, target) {
   const page = await browser.newPage({locale: 'de-DE'});
   const errors = [];
+  let tests = 0;
+  page.on('request', request => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/test') tests++;
+  });
   page.on('pageerror', reason => errors.push(reason.message));
   try {
     await page.coverage.startJSCoverage({resetOnNavigation: false});
@@ -53,9 +57,14 @@ async function inspect(browser, base, start, target) {
     const codingEngine = modules.has('node_modules/@iqb/responses/index.js');
     const runController = modules.has(prefix + 'native-participant/test-controller/services/test-controller.service.ts');
     assert.equal(codingEngine, !admin, start + ' should load the coding engine only on participant entry');
-    assert.equal(runController, false, start + ' must leave the run controller lazy');
+    assert.equal(runController, !admin, start + ' should load controller code only on participant entry');
+    for (const file of ['native-routes.ts', 'native-run-runtime.service.ts', 'native-run-host.component.ts']) {
+      assert.equal(modules.has(prefix + 'native-participant/' + file), false, start + ' should defer ' + file);
+    }
+    assert.equal(tests, 0, start + ' must not start a Test');
+    assert.equal(await page.locator('iframe.unitHost').count(), 0, start + ' must not create a player');
     const facades = [...modules].filter(file => file.endsWith('-view.facade.ts')).sort();
-    return {start, target, admin, scripts, entries, facades, codingEngine, runController};
+    return {start, target, admin, scripts, entries, facades, codingEngine, runController, tests};
   } finally {
     await page.close();
   }
