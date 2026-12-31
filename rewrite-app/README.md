@@ -203,6 +203,10 @@ session fields. The export retains the chosen revision's definitions. Use a
 fresh output file. After building the core, verify both unmodified tags with
 `node scripts/verify-original-openapi.mjs /path/to/19.0.0 /path/to/19.2.0`.
 
+Pass an optional third IQB directory at `916041cf` to check that branch's
+specification changes separately. See [client and API compatibility](./docs/API-COMPATIBILITY.md)
+for client versions, routing, save recovery and the commands to run.
+
 The offline command checks the source specifications against pinned hashes and
 the public route catalogue. It combines the schemas, resolves local references,
 and fixes the multiline example indentation, missing string header schemas,
