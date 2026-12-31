@@ -10,7 +10,7 @@ import {
 import {publishOriginalSample, similarBooklet, tenantKey, workspaceKey} from './original-sample-fixture.mjs';
 import {checkAnswer, confirmedRows} from './native-answer-export.mjs';
 
-const modes = ['visible', 'return', 'confirmed', 'unsent', 'sent', 'untouched'];
+const standardModes = ['visible', 'return', 'confirmed', 'unsent', 'sent', 'untouched'];
 const group = 'OWNED.EXPORT';
 const booklet = similarBooklet.bookletKey;
 const [first, second] = similarBooklet.unitKeys;
@@ -69,9 +69,9 @@ async function editAndConfirm(page, input, path, value) {
   assert.equal(await response.finished(), null);
 }
 
-async function sendWithoutConfirmation(server, input, path, value) {
+async function sendWithoutConfirmation(server, input, path, value, observeRetry) {
   const messages = on(server, 'message', {signal: AbortSignal.timeout(20000)});
-  server.send({nativeStallAnswer: path});
+  server.send({nativeStallAnswer: path, observeRetry});
   for await (const [message] of messages) {
     if (message.nativeAnswerReady === path) {
       await input.fill(value);
@@ -82,9 +82,24 @@ async function sendWithoutConfirmation(server, input, path, value) {
   assert.fail('The server did not receive the changed answer.');
 }
 
-async function drainUnitWrites(server, tag) {
+async function closeAndVerifyRetry(context, server, path) {
   const events = on(server, 'message', {signal: AbortSignal.timeout(20000)});
-  server.send({nativeDrainUnits: tag});
+  try {
+    await context.close();
+    for await (const [message] of events) {
+      if (message.nativeAnswerRetried !== path) continue;
+      assert.equal(message.status, 201);
+      return;
+    }
+    assert.fail('The server did not finish the retry while closing the page.');
+  } finally {
+    await events.return();
+  }
+}
+
+async function drainUnitWrites(server, tag, closing = false) {
+  const events = on(server, 'message', {signal: AbortSignal.timeout(20000)});
+  server.send({nativeDrainUnits: tag, closing});
   for await (const [message] of events) {
     if (message.nativeUnitDrained === tag) return message.unitSequence;
   }
@@ -100,6 +115,7 @@ async function closeAt({browser, base, password, server}, mode) {
   const input = frame.locator(field);
   const initial = 'initial-' + mode;
   const changed = 'changed-' + mode;
+  let retryPath;
   try {
     const {id} = await launchOwnedNativeParticipant(page, base, user(mode), password, booklet);
     const path = '/test/' + id + '/unit/';
@@ -107,11 +123,13 @@ async function closeAt({browser, base, password, server}, mode) {
     await by('page-navigation-forward').click();
     await input.waitFor();
     if (mode !== 'untouched') await editAndConfirm(page, input, path + first, initial);
-    if (mode === 'sent') {
-      await sendWithoutConfirmation(server, input, path + first + '/response', changed);
+    if (mode === 'sent' || mode === 'retry') {
+      const route = path + first + '/response';
+      await sendWithoutConfirmation(server, input, route, changed, mode === 'retry');
       // The first attempt is in flight. Prevent a final WebKit retry from
       // turning the interrupted-write case into a successful save.
-      if (browser.browserType().name() === 'webkit') await context.setOffline(true);
+      if (mode === 'retry') retryPath = route;
+      else if (browser.browserType().name() === 'webkit') await context.setOffline(true);
     } else if (mode === 'unsent') {
       // WebKit can submit a final blur event while closing the page, after
       // Playwright's request observer has already retired. Cut its transport
@@ -145,19 +163,22 @@ async function closeAt({browser, base, password, server}, mode) {
         unit: entry.unitAlias, phase: entry.phase,
         revision: entry.payload.includes('changed-') ? 'changed' : entry.payload.includes('initial-') ? 'initial' : 'automatic'
       }))), id);
-    return {id, events, journal, expected: mode === 'untouched' ? null : mode === 'confirmed' ? changed : initial};
+    const expected = mode === 'untouched' ? null : mode === 'confirmed' || retryPath ? changed : initial;
+    return {id, events, journal, expected};
   } finally {
-    await context.close();
+    if (retryPath) await closeAndVerifyRetry(context, server, retryPath);
+    else await context.close();
   }
 }
 
 async function verify(mode, fixture, admin) {
   const {browser, base, password, read} = fixture;
   const {id, events, journal, expected} = await closeAt(fixture, mode);
-  if (mode === 'sent') assert.ok(journal.some(item => item.unit === first && item.revision === 'changed'));
+  const heldAtServer = mode === 'sent' || mode === 'retry';
+  if (heldAtServer) assert.ok(journal.some(item => item.unit === first && item.revision === 'changed'));
   const writes = [...events.values()];
   if (mode === 'unsent') assert.ok(!writes.some(event => event.revision === 'changed'));
-  if (mode === 'sent') {
+  if (heldAtServer) {
     const changes = writes.filter(event => event.unit === first && event.kind === 'response' && event.revision === 'changed');
     assert.equal(changes.length, 1);
     assert.equal(changes[0].status, undefined);
@@ -165,7 +186,7 @@ async function verify(mode, fixture, admin) {
   if (expected) assert.ok(writes.some(event => event.unit === first && event.kind === 'response' &&
     event.status === 201 && event.revision === (mode === 'confirmed' ? 'changed' : 'initial')));
   // Two exports are two transactions. Compare the same snapshot and fail if another write races them.
-  const sequence = await drainUnitWrites(fixture.server, mode + '-before');
+  const sequence = await drainUnitWrites(fixture.server, mode + '-before', true);
   const result = await confirmedRows({base, group, ...admin});
   assert.equal(await drainUnitWrites(fixture.server, mode + '-after'), sequence, 'Unit changed during export');
   const own = [...result].filter(([, row]) => row.loginname === user(mode));
@@ -200,13 +221,17 @@ async function verify(mode, fixture, admin) {
   } finally {
     await page.close();
   }
-  return {mode, journal, expected, databaseChecked: true, reopenedPlayerChecked: true, secondVisible: !['sent', 'unsent'].includes(mode), heldAtServer: mode === 'sent', writes, rows: own.map(([key, row]) =>
+  return {mode, journal, expected, databaseChecked: true, reopenedPlayerChecked: true, secondVisible: !heldAtServer && mode !== 'unsent',
+    heldAtServer, retryCompletedAtServer: mode === 'retry', writes, rows: own.map(([key, row]) =>
     ({key, unit: row.unitname, state: Boolean(row.laststate), parts: row.responses.map(part => part.id)}))};
 }
 
 const {values} = parseArgs({options: {
-  matrix: {type: 'boolean'}, browser: {type: 'string'}, store: {type: 'string'}, profile: {type: 'string'}
+  'retry-on-close': {type: 'boolean'}, matrix: {type: 'boolean'}, browser: {type: 'string'}, store: {type: 'string'}, profile: {type: 'string'}
 }});
+const retry = values['retry-on-close'];
+assert.ok(!retry || values.browser === 'webkit', 'Use --browser webkit for the online retry check.');
+const modes = retry ? ['retry'] : standardModes;
 const browsers = ['chromium', 'firefox', 'webkit'];
 const stores = ['sqlite', 'postgres'];
 const profiles = ['19.0', '19.2'];
@@ -225,7 +250,7 @@ async function runCombination(browserName, store, originalUiVersion) {
   const suffix = Object.keys(values).length ? '-' + browserName + '-' + store : '';
   let admin;
   await withOwnedNativeParticipantBrowser({
-    scenario: 'native-answer-export-' + originalUiVersion + suffix,
+    scenario: 'native-answer-export-' + originalUiVersion + suffix + (retry ? '-retry' : ''),
     browserName, originalUiVersion,
     postgresUrl: store === 'postgres' ? process.env.FIRST_SLICE_POSTGRES_URL : undefined,
     nativeWebSocket: true,

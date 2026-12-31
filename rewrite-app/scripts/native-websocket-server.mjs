@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createProductionApiServer} from '../apps/api/dist/apps/api/src/index.js';
 import {bindNativeSmokeServerOwner} from './native-monitor-smoke-io.mjs';
 const server=await createProductionApiServer(),sockets=new Set();let blocked=false,phase='online',ackPhase='',ackFailures=0;
@@ -9,12 +10,20 @@ const heldAcks=new Map();
 let disconnected = false;
 let stallNextRestore = false;
 let stalledAnswerPath;
+let observeRetryPath;
 // A browser may close the socket while the real API handler is still saving.
 // The deliberately held request above the handler cannot commit and is excluded.
 const unitWrites = new Set();
 let unitSequence = 0;
-async function drainUnitWrites(tag) {
-  while (unitWrites.size) await Promise.all([...unitWrites]);
+async function drainUnitWrites(tag, closing) {
+  // A closed page can still dispatch a keepalive write. Observe a quiet
+  // interval after the *last* write, without retrying either export.
+  let previous;
+  do {
+    previous = unitSequence;
+    while (unitWrites.size) await Promise.all([...unitWrites]);
+    if (closing) await delay(300);
+  } while (unitWrites.size || unitSequence !== previous);
   process.send?.({nativeUnitDrained: tag, unitSequence});
 }
 server.prependListener('connection', socket => {
@@ -52,6 +61,14 @@ server.on('request',(request,response)=>{
   }
  }
  const operation = apiRequest.call(server, request, response);
+ if (request.method === 'PUT' && path === observeRetryPath) {
+  observeRetryPath = undefined;
+  // A page observer can retire before WebKit delivers the last retry.
+  void operation.then(
+   () => process.send?.({nativeAnswerRetried: path, status: response.statusCode}),
+   () => process.send?.({nativeAnswerRetried: path, status: 'failed'})
+  );
+ }
  if (['PUT', 'PATCH'].includes(request.method) && /^\/test\/\d+\/unit\/[^/]+\/(response|state)$/.test(path)) {
   unitSequence++;
   unitWrites.add(operation);
@@ -69,9 +86,10 @@ server.on('request',(request,response)=>{
   response.once('finish',()=>process.send?.({nativeWsPoll:{phase,path,status:response.statusCode}}));
 });
 process.on('message',message=>{
- if (message?.nativeDrainUnits) void drainUnitWrites(message.nativeDrainUnits);
+ if (message?.nativeDrainUnits) void drainUnitWrites(message.nativeDrainUnits, message.closing);
  if (message?.nativeStallAnswer) {
   stalledAnswerPath = message.nativeStallAnswer;
+  observeRetryPath = message.observeRetry ? stalledAnswerPath : undefined;
   process.send?.({nativeAnswerReady: stalledAnswerPath});
  }
  if (message?.nativeStallSession === true) {

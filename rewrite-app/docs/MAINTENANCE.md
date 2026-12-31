@@ -74,4 +74,15 @@ Use a fresh shell with no store overrides for the in-memory example. The SQL int
 
 For controller input, start with `scripts/controller-player-input.test.mjs`. For attachments, start with `scripts/smoke-native-attachment-manager.mjs` and `scripts/run-attachment-camera-smoke.mjs`. Keep both camera directions in the verification run.
 
+### Answer recovery across browsers
+
+After `npm run build`, point `FIRST_SLICE_POSTGRES_URL` at a disposable PostgreSQL database and set `UI_SMOKE_ARTIFACT_DIR` to a fresh directory. Install the three browsers from the pinned Playwright version. Run `npm run smoke:ui:native-answer-matrix:built` for both profiles on SQLite and PostgreSQL. Pass a browser and store to the script directly to repeat a subset. Also run the online close check for each store.
+
+```sh
+node scripts/smoke-native-answer-export.mjs --browser webkit --store sqlite --retry-on-close
+node scripts/smoke-native-answer-export.mjs --browser webkit --store postgres --retry-on-close
+```
+
+`unsent` stops before dispatch. `sent` holds the first write above the API handler. WebKit can deliver a final retry after its page observer has stopped. The interruption cases cut WebKit transport before the edit or after the held attempt, respectively. The separate online check requires that retry to reach the real handler and compares the new value with the database, both exports and the player after a fresh login. The test waits for pending handlers and a quiet interval after page close. It fails on further writes during the two exports. See each fixture's `result.json` for the local journal and observed browser acknowledgements. A completed server write alone does not establish that the client saw the reply.
+
 Before integration run the [application regression plan](APPLICATION-PARITY.md), the [paired study](IQB-STUDY-COMPARISON.md) and the project CI checks on a clean build. Preserve the existing case names, assertions and evidence markers. When investigating a mismatch, use unchanged inputs on the preceding verified revision and on the candidate. Keep both logs.
