@@ -109,7 +109,14 @@ async function closeAt({browser, base, password, server}, mode) {
     if (mode !== 'untouched') await editAndConfirm(page, input, path + first, initial);
     if (mode === 'sent') {
       await sendWithoutConfirmation(server, input, path + first + '/response', changed);
+      // The first attempt is in flight. Prevent a final WebKit retry from
+      // turning the interrupted-write case into a successful save.
+      if (browser.browserType().name() === 'webkit') await context.setOffline(true);
     } else if (mode === 'unsent') {
+      // WebKit can submit a final blur event while closing the page, after
+      // Playwright's request observer has already retired. Cut its transport
+      // before the edit so this case really stops before dispatch.
+      if (browser.browserType().name() === 'webkit') await context.setOffline(true);
       await input.fill(changed);
       assert.equal(await input.inputValue(), changed);
     } else {
