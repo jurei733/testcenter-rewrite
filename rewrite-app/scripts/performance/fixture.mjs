@@ -27,12 +27,15 @@ export async function samples(checkout, capacity) {
   return {sets, codes, reference};
 }
 
-export async function request(api, method, path, token, body, status = 200, accept) {
+export async function request(api, method, path, token, body, status = 200, accept, extraHeaders) {
   const form = body instanceof FormData;
-  const headers = {};
+  const headers = {...extraHeaders};
   if (body && !form) headers['Content-Type'] = 'application/json';
   if (accept) headers.Accept = accept;
-  if (token) headers.AuthToken = token;
+  if (token) {
+    if (path.startsWith('/api/v1/')) headers.Authorization = 'Bearer ' + token;
+    else headers.AuthToken = token;
+  }
   const response = await fetch(api.base + path, {method, headers, redirect: 'error',
     body: form ? body : JSON.stringify(body), signal: AbortSignal.timeout(form ? 300_000 : 30_000)});
   const bytes = Buffer.from(await response.arrayBuffer());
@@ -65,9 +68,12 @@ export async function upload(api, workspace, set) {
   return report;
 }
 
-export async function verifyFiles(api, workspace, sets, download) {
+export async function catalog(api, workspace) {
+  return (await request(api, 'GET', workspace.path + '/files', workspace.token)).json();
+}
+
+export async function verifyFiles(api, workspace, sets, files) {
   const {path, token} = workspace;
-  const files = (await request(api, 'GET', path + '/files', token)).json();
   const pending = new Map(sets.flatMap(set => set.entries.map(file => [file.name, file])));
   const rows = [];
   for (const [type, list] of Object.entries(files)) {
@@ -75,15 +81,14 @@ export async function verifyFiles(api, workspace, sets, download) {
       const expected = pending.get(entry.name);
       assert.ok(expected && pending.delete(entry.name), entry.name);
       assert.equal(type, expected.type);
-      if (download) {
-        const {bytes} = await request(api, 'GET', path + '/file/' + encodeURIComponent(type) + '/' + encodeURIComponent(entry.name), token);
-        assert.equal(sha256(bytes), sha256(expected.bytes), entry.name);
-      }
+      const url = path + '/file/' + encodeURIComponent(type) + '/' + encodeURIComponent(entry.name);
+      const {bytes} = await request(api, 'GET', url, token);
+      assert.equal(sha256(bytes), sha256(expected.bytes), entry.name);
       rows.push(entry);
     }
   }
   assert.equal(pending.size, 0, 'Missing imported files');
-  return rows.sort((a, b) => a.name.localeCompare(b.name));
+  return rows;
 }
 
 export async function retire(api, workspace) {
@@ -98,6 +103,28 @@ export async function participant(api, code) {
   const id = (await request(api, 'PUT', '/test', token, {bookletName}, 201)).bytes.toString();
   assert.match(id, /^[1-9]\d*$/);
   return {token, test: '/test/' + id};
+}
+
+// Run outside the upload timer in each fresh workspace, including the import-only case.
+export async function verifyBooklets(api, workspace) {
+  const {token, test} = await participant(api, 'xxx');
+  const ids = new Set([test]);
+  for (const n of [1, 2]) {
+    const body = {bookletName: 'BOOKLET.SAMPLE-' + n};
+    const id = (await request(api, 'PUT', '/test', token, body, 201)).bytes.toString();
+    assert.match(id, /^[1-9]\d*$/);
+    ids.add('/test/' + id);
+  }
+  assert.equal(ids.size, 3);
+  for (const path of ids) {
+    const run = (await request(api, 'GET', path, token)).json();
+    assert.equal(Number(run.workspaceId), workspace.id);
+  }
+  const unit = (await request(api, 'GET', test + '/unit/UNIT.SAMPLE/alias/UNIT.SAMPLE', token,
+    undefined, 200, 'application/json', {'X-Native-Unit-Protocol': '1'})).json();
+  assert.ok(unit.definition?.length);
+  await request(api, 'DELETE', '/session', token, undefined, 205);
+  return sha256(Buffer.from(unit.definition));
 }
 
 export function verifyTargets(rows, expected) {

@@ -10,6 +10,17 @@ import {Client} from 'pg';
 
 const docker = (...args) => execFileSync('docker', args, {encoding: 'utf8', timeout: 60_000}).trim();
 
+export async function driverDigest() {
+  const hash = createHash('sha256');
+  const files = [...await readdir(import.meta.dirname), '../iqb-sample-files.mjs', '../workspace-zip-fixture.mjs',
+    '../native-answer-export.mjs', '../../package-lock.json'];
+  for (const name of files.sort()) {
+    const bytes = await readFile(new URL(name, import.meta.url));
+    hash.update(name + '\0' + createHash('sha256').update(bytes).digest('hex') + '\n');
+  }
+  return hash.digest('hex');
+}
+
 export async function identity(root) {
   const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8'}).trim();
   assert.equal(git('status', '--porcelain', '--', '.'), '', 'Build from a clean checkout');
@@ -32,10 +43,10 @@ export async function identity(root) {
   return {commit: git('rev-parse', 'HEAD'), sha256: hash.digest('hex'), files: files.length, chunks};
 }
 
-async function start(root, connection, secret) {
+async function start(root, storage, secret) {
   const env = {
-    PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'UTC', FIRST_SLICE_STORE: 'postgres',
-    FIRST_SLICE_POSTGRES_URL: connection, FIRST_SLICE_BOOTSTRAP_DEMO: 'false',
+    PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'UTC', ...storage,
+    FIRST_SLICE_BOOTSTRAP_DEMO: 'false',
     FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', FIRST_SLICE_ORIGINAL_UI_VERSION: '19.2',
     FIRST_SLICE_BOOTSTRAP_ADMIN_USERNAME: 'super', FIRST_SLICE_BOOTSTRAP_ADMIN_PASSWORD_FILE: secret,
     FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false',
@@ -69,6 +80,34 @@ async function start(root, connection, secret) {
   }
 }
 
+// Stop one build before the other touches its data. Credentials stay private.
+async function instance(root, storage, secret, password) {
+  let api = await start(root, storage, secret);
+  return {
+    password,
+    get base() {return api.base;},
+    snapshot: () => api.snapshot(),
+    close: () => api.close(),
+    async switchTo(build) {
+      await api.close();
+      api = await start(build, storage, secret);
+    }
+  };
+}
+
+export async function withDisk(root, store, run) {
+  assert.ok(['file', 'sqlite'].includes(store));
+  const scratch = await mkdtemp(join(tmpdir(), 'tc-reopen-'));
+  const password = 'Local!' + randomUUID();
+  try {
+    const secret = join(scratch, 'password');
+    await writeFile(secret, password, {mode: 0o600});
+    const api = await instance(root, {FIRST_SLICE_STORE: store,
+      FIRST_SLICE_FILE: join(scratch, 'store.json'), FIRST_SLICE_SQLITE_FILE: join(scratch, 'store.sqlite')}, secret, password);
+    try {await run(api);} finally {await api.close();}
+  } finally {await rm(scratch, {recursive: true, force: true});}
+}
+
 // Never accept a database or API URL. Each comparison owns a fresh tmpfs container,
 // two private databases and two loopback-only APIs, including an A/A control.
 export async function withLab(roots, run) {
@@ -98,12 +137,14 @@ export async function withLab(roots, run) {
     const version = (await control.query('SHOW server_version')).rows[0].server_version;
     for (const side of ['reference', 'candidate']) {
       await control.query('CREATE DATABASE ' + side);
-      const api = await start(roots[side], url(side), secret);
+      const api = await instance(roots[side], {FIRST_SLICE_STORE: 'postgres',
+        FIRST_SLICE_POSTGRES_URL: url(side)}, secret, password);
+      const processSnapshot = api.snapshot;
       async function snapshot() {
         const {rows: [sql]} = await control.query(
           'SELECT sum(calls)::float8 AS calls, sum(rows)::float8 AS rows FROM pg_stat_statements ' +
           'WHERE dbid = (SELECT oid FROM pg_database WHERE datname=$1)', [side]);
-        return {...sql, ...await api.snapshot()};
+        return {...sql, ...await processSnapshot()};
       }
       // Reusing a logical workspace does not reclaim the large ZIP's dead tuples.
       async function reclaim() {
@@ -113,9 +154,12 @@ export async function withLab(roots, run) {
         finally {await db.end();}
         await control.query('CHECKPOINT');
       }
-      services.push({...api, side, snapshot, password, reclaim});
+      services.push(Object.assign(api, {side, snapshot, reclaim}));
     }
-    await run(services, {version, image: docker('inspect', '--format', '{{.Image}}', id)});
+    const [cores, memory, server, architecture] = JSON.parse(docker('info', '--format',
+      '[{{.NCPU}},{{.MemTotal}},{{json .ServerVersion}},{{json .Architecture}}]'));
+    await run(services, {version, image: docker('inspect', '--format', '{{.Image}}', id),
+      docker: {cores, memory, server, architecture}});
   } finally {
     try {
       const closed = await Promise.allSettled([...services.map(service => service.close()), control?.end()]);

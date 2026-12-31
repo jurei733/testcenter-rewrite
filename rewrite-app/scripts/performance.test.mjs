@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {order, summarize} from './performance/analysis.mjs';
+import {checkVersionedCsv, versionedHeader} from './performance/versioned-export.mjs';
 import {verifyTargets, group, login, bookletName} from './performance/fixture.mjs';
 
 const records = (count, latency) => Array.from({length: count + 2}, (_, n) => {
@@ -29,6 +30,33 @@ test('a short, truncated, non-finite or repeated sample cannot certify a measure
   assert.throws(() => summarize([...rows, rows[1]], plan), /Duplicate pair/);
   rows[2].sides[0].metrics.ms = NaN;
   assert.throws(() => summarize(rows, plan));
+});
+
+test('zero blocking is valid but a metric lost by both builds cannot go unnoticed', () => {
+  const rows = records(5, ms => ms);
+  const plan = {'11/http': 5};
+  for (const pair of rows) {
+    for (const side of pair.sides) Object.assign(side.metrics, {loopP99Ms: 0, loopMaxMs: 0, blockedMs: 0});
+  }
+  assert.deepEqual(summarize(rows, plan)['11/http'].values.blockedMs.medians, [0, 0]);
+  for (const side of rows.at(-1).sides) delete side.metrics.sessionsPerSecond;
+  assert.throws(() => summarize(rows, plan), /Incomplete metrics/);
+});
+
+test('versioned CSV enforces local order, independent random IDs and complete unique answers', () => {
+  const expected = new Map([['100', 'A, "B"'], ['101', 'B']]);
+  const row = (session, value) => {
+    const a = JSON.stringify([{id: 'text', status: 'VALUE_CHANGED', value}]);
+    return ['original-interface', 'ws', login.name, group, session, 'run-' + session, bookletName, 'UNIT.SAMPLE',
+      JSON.stringify({unitState: {dataParts: {a}}}), 'created', '2026-01-01', '', '', group, '']
+      .map(value => '"' + value.replaceAll('"', '""') + '"').join(',');
+  };
+  const csv = (...rows) => checkVersionedCsv(Buffer.from([versionedHeader, ...rows].join('\n')), 'ws', expected);
+  const a = row('a', expected.get('100')), b = row('b', expected.get('101'));
+  assert.equal(csv(a, b), csv(b, row('c', expected.get('100'))));
+  assert.throws(() => csv(b, a), /session order/);
+  assert.throws(() => csv(a), /Missing response/);
+  assert.throws(() => csv(a, row('b', expected.get('100'))), /repeated answer/);
 });
 
 test('a missing export, duplicate participant or changed value invalidates the run', () => {

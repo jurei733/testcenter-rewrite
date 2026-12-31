@@ -30,13 +30,17 @@ function interval(pairs, tail) {
   return {loss, lower, upper, verdict};
 }
 
+const diagnostics = new Set(['cpuMs', 'busyMs', 'blockedMs', 'loopMaxMs', 'loopP99Ms']);
+
 export function summarize(records, plan) {
   const groups = new Map();
+  const signatures = new Map();
   for (const {key, index, sides} of records) {
     assert.ok(Object.hasOwn(plan, key) && index >= -2 && index < plan[key] && Number.isInteger(index));
     const metrics = sides.map(side => side.metrics);
     assert.equal(sides.length, 2);
-    assert.deepEqual(Object.keys(metrics[0]).sort(), Object.keys(metrics[1]).sort());
+    if (!signatures.has(key)) signatures.set(key, Object.keys(metrics[0]).sort());
+    for (const row of metrics) assert.deepEqual(Object.keys(row).sort(), signatures.get(key), 'Incomplete metrics for ' + key);
     for (const row of metrics) {
       assert.ok(row.ms > 0);
       for (const value of Object.values(row)) assert.ok(Number.isFinite(value) && value >= 0);
@@ -58,7 +62,7 @@ export function summarize(records, plan) {
     for (const metric of Object.keys(pairs[0][0])) {
       const both = pairs.map(pair => pair.map(row => row[metric]));
       const medians = [0, 1].map(side => percentile(both.map(pair => pair[side]), .5));
-      const timed = metric === 'ms' || (metric.endsWith('Ms') && !['cpuMs', 'busyMs'].includes(metric));
+      const timed = metric === 'ms' || (metric.endsWith('Ms') && !diagnostics.has(metric));
       values[metric] = {medians};
       if (timed || metric === 'sessionsPerSecond') {
         const times = metric === 'sessionsPerSecond' ? both.map(pair => pair.map(x => 1 / x)) : both;

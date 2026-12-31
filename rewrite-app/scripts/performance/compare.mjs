@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import {appendFile, mkdir, writeFile} from 'node:fs/promises';
-import {arch, cpus, platform} from 'node:os';
+import {arch, cpus, platform, release, totalmem} from 'node:os';
 import {join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
-import {identity, withLab} from './lab.mjs';
-import {openWorkspace, retire, samples, upload, verifyFiles, verifySaved} from './fixture.mjs';
-import {exportReport, measure, monitorSession, sessions} from './scenarios.mjs';
+import {driverDigest, identity, withLab} from './lab.mjs';
+import {catalog, openWorkspace, retire, samples, upload, verifyBooklets, verifyFiles, verifySaved} from './fixture.mjs';
+import {browserMonitor, exportReport, measure, monitorSession, sessions} from './scenarios.mjs';
+import {versionedExport} from './versioned-export.mjs';
 import {order, summarize} from './analysis.mjs';
 
 const {values} = parseArgs({options: Object.fromEntries(
-  ['reference', 'candidate', 'iqb', 'out', 'size', 'http', 'web', 'imports', 'groups', 'reports', 'group']
+  ['reference', 'candidate', 'iqb', 'out', 'size', 'http', 'web', 'imports', 'groups', 'reports', 'group', 'monitor-web']
     .map(key => [key, {type: 'string'}]))});
 assert.ok(values.reference && values.candidate && values.iqb && values.out,
   'Specify --reference and --candidate (built rewrite-app directories), --iqb (19.2.0 checkout) and fresh --out');
@@ -24,6 +25,10 @@ for (const key of Object.keys(counts)) {
   assert.ok(Number.isInteger(n) && n >= 0 && n <= 500, key);
   counts[key] = n;
 }
+const monitorWeb = Number(values['monitor-web'] ?? Math.min(counts.web, counts.reports));
+assert.ok(Number.isInteger(monitorWeb) && monitorWeb >= 0 && monitorWeb <= 500);
+assert.ok(!monitorWeb || counts.http, 'Monitor rendering requires an HTTP sample');
+counts.monitorWeb = monitorWeb;
 assert.ok(counts.http || counts.imports || counts.web || counts.groups);
 assert.ok(!counts.reports || counts.http, 'Exports require deterministic HTTP participants');
 const groups = ['http-1', 'http-2', 'http-4', 'http-8', 'browser-1', 'browser-2', 'browser-4']
@@ -34,8 +39,9 @@ const capacity = counts.http + counts.web + 4 +
   (counts.groups ? (counts.groups + 2) * groups.reduce((n, name) => n + width(name), 0) : 0);
 const {sets, codes, reference} = await samples(values.iqb, capacity);
 const builds = async () => ({reference: await identity(roots.reference), candidate: await identity(roots.candidate)});
-const inputs = {builds: await builds(), counts, sizes, groups, reference, archives: sets.map(set => set.sha256),
-  runtime: {node: process.version, os: platform(), architecture: arch(), cpu: cpus()[0].model, cores: cpus().length}};
+const inputs = {driver: await driverDigest(), builds: await builds(), counts, sizes, groups, reference, archives: sets.map(set => set.sha256),
+  runtime: {node: process.version, os: platform(), release: release(), memory: totalmem(),
+    architecture: arch(), cpu: cpus()[0].model, cores: cpus().length}};
 await mkdir(output, {mode: 0o700});
 const save = (name, data) => writeFile(join(output, name + '.json'), JSON.stringify(data, null, 2) + '\n', {flag: 'wx'});
 await save('inputs', inputs);
@@ -59,15 +65,22 @@ for (const size of sizes) {
       }
     }
     const selected = sets.slice(0, size === 11 ? 1 : 2);
-    async function load(api, download) {
+    async function load(api) {
       const workspace = await openWorkspace(api);
       if (size === 141) await upload(api, workspace, sets[0]);
-      const {metrics, result} = await measure(api, () => upload(api, workspace, selected.at(-1)));
-      const files = await verifyFiles(api, workspace, selected, download);
-      return {metrics, workspace, files, report: result};
+      const {metrics, result} = await measure(api, async () => {
+        const start = performance.now();
+        const report = await upload(api, workspace, selected.at(-1));
+        const ready = performance.now();
+        const list = await catalog(api, workspace);
+        return {report, list, uploadMs: ready - start, catalogMs: performance.now() - ready};
+      });
+      const files = await verifyFiles(api, workspace, selected, result.list);
+      return {metrics: {...metrics, uploadMs: result.uploadMs, catalogMs: result.catalogMs},
+        workspace, files, report: result.report};
     }
-    const left = await load(apis[0], true);
-    const right = await load(apis[1], true);
+    const left = await load(apis[0]);
+    const right = await load(apis[1]);
     assert.deepEqual(left.report, right.report);
     assert.deepEqual(left.files, right.files);
     const spaces = new Map([[apis[0], left.workspace], [apis[1], right.workspace]]);
@@ -90,7 +103,14 @@ for (const size of sizes) {
           api => exportReport(api, spaces.get(api), expected, overview, accept));
       }
     }
-    if (counts.web || counts.groups) {
+    if (counts.reports) {
+      const downloads = new Map();
+      for (const api of apis) downloads.set(api, await versionedExport(api, expected));
+      for (const method of ['GET', 'POST']) {
+        await pairs('v1-' + method.toLowerCase(), counts.reports, api => downloads.get(api)(method));
+      }
+    }
+    if (counts.web || counts.groups || counts.monitorWeb) {
       const browser = await chromium.launch();
       try {
         await save('browser-' + size, {version: browser.version()});
@@ -100,6 +120,7 @@ for (const size of sizes) {
             await run(name, counts.groups, width(name), name.startsWith('browser') ? browser : undefined);
           }
         }
+        await pairs('monitor-web', counts.monitorWeb, api => browserMonitor(api, browser));
       } finally {await browser.close();}
     }
     if (counts.reports) {
@@ -113,15 +134,17 @@ for (const size of sizes) {
       checks.push({side: api.side, size, verifiedFiles: size, ...answers});
       await retire(api, workspace);
     }
-    await pairs('import', counts.imports, async (api, _, index) => {
-      const {workspace, files, report, metrics} = await load(api, index === 0);
+    await pairs('import', counts.imports, async api => {
+      const {workspace, files, report, metrics} = await load(api);
+      const digest = await verifyBooklets(api, workspace);
       await retire(api, workspace);
       assert.deepEqual(files, left.files);
       assert.deepEqual(report, left.report);
-      return {metrics, count: files.length};
+      return {metrics, digest, count: files.length};
     });
   });
 }
+assert.equal(await driverDigest(), inputs.driver, 'Driver changed during measurement');
 assert.deepEqual(await builds(), inputs.builds, 'Build changed during measurement');
 await save('checks', checks);
 const summary = summarize(records, plan);
