@@ -6,6 +6,10 @@
   "main": "dist/packages/contracts/src/index.js",
   "types": "dist/packages/contracts/src/index.d.ts",
   "exports": {
+    "./warning-hour": {
+      "types": "./dist/packages/contracts/src/warning-hour.d.ts",
+      "default": "./dist/packages/contracts/src/warning-hour.js"
+    },
     "./api-routes": {
       "types": "./dist/packages/contracts/src/api-routes.d.ts",
       "default": "./dist/packages/contracts/src/api-routes.js"

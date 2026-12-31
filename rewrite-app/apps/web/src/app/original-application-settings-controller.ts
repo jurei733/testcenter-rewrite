@@ -1,3 +1,4 @@
+import { resolveWarningHour } from "@testcenter-rewrite-app/contracts/warning-hour";
 import { productionApiRoutes, type ApplicationAssetSummary, type GetApplicationSettingsResponse,
   type GetOriginalApplicationAssetEditorResponse,
   type ListApplicationAssetsResponse, type PatchOriginalApplicationSettingsRequest,
@@ -34,7 +35,8 @@ export function parseOriginalWarningDate(value:unknown):Date|undefined {
 }
 export const originalWarningExpiration = (day:string,hour:string):string|null => {
   if(!day)return null;
-  const [year,month,date]=day.split("-").map(Number),value=new Date(year!,month!-1,date!,Number(hour||0));
+  const [year, month, date] = day.split("-").map(Number);
+  const value = new Date(year!, month! - 1, date!, resolveWarningHour(hour));
   if(!Number.isFinite(value.getTime())||originalWarningDay(value)!==day)throw Error("Invalid warning date.");
   return value.toISOString();
 };

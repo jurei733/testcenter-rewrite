@@ -162,6 +162,7 @@ test('native warning hour distinguishes omission, empty input, clearing, DST and
   for (const h of [null, '', '0', '00']) {
     assert.equal(expiry('2026-11-02', h, previous), '2026-11-01T23:00:00.000Z');
   }
+  assert.equal(expiry('2026-11-02', ''), '2026-11-01T23:00:00.000Z');
   assert.equal(expiry('2026-11-02', undefined), '2026-11-01T23:00:00.000Z');
   assert.equal(expiry('2026-07-12', '23'), '2026-07-12T21:00:00.000Z');
   assert.equal(expiry('', '13', previous), null);

@@ -15,6 +15,9 @@
     "resolveJsonModule": true,
     "verbatimModuleSyntax": true,
     "paths": {
+      "@testcenter-rewrite-app/contracts/warning-hour": [
+        "packages/contracts/src/warning-hour.ts"
+      ],
       "@testcenter-rewrite-app/contracts/api-routes": [
         "packages/contracts/src/api-routes.ts"
       ],
