@@ -77,6 +77,23 @@ node --test scripts/native-websocket.test.mjs scripts/native-unit-restore.test.m
 npm run smoke:ui:participant-presence:built
 ```
 
+For an isolated IQB server at `916041cf`, use the same local-only setup and
+password variables as in the paired sample study. The PHP server still
+advertises 19.2.0. Verify the source revision separately and supply the
+unmodified 19.2.0 sample archive. Set the Rewrite UI profile to 19.2.
+
+```sh
+node scripts/compare-iqb-snapshot.mjs --disposable --source "$IQB192" --version 19.2.0 \
+  --reference "$SNAPSHOT_API" --rewrite "$REWRITE_API"
+```
+
+This creates two new sample workspaces per installation. The first run
+requires the six known missing `loginMode` fields and checks every other
+compared field. The second sends the client header on Rewrite session calls
+and requires equality at all 150 steps. This check is separate from the
+released 19.0 and 19.2 comparisons. It does not convert an unmodified IQB
+browser into a client with page receipts.
+
 Use the [paired sample study](IQB-STUDY-COMPARISON.md) for running servers
 and [paired performance tests](PAIRED-PERFORMANCE.md) for runtime comparisons.
 The specification check covers methods and route templates, including known
