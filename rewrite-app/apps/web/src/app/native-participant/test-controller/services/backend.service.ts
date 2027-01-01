@@ -120,7 +120,9 @@ export class BackendService {
   }
 
   patchTestState(patch: TestStateUpdate, periodicTimerCheckpoint = false): Observable<string> {
-    return this.http.testWrite<string>('state',patch.testId,patch.state,periodicTimerCheckpoint);
+    const position = patch.state.length === 1 && patch.state[0]?.key === 'CURRENT_UNIT_ID';
+    return this.http.testWrite<string>('state', patch.testId, patch.state, periodicTimerCheckpoint,
+      position ? 'position' : 'ordered');
   }
 
   addTestLog(testId: string, logEntries: StateReportEntry<string>[]): Subscription {

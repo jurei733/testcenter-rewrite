@@ -1029,10 +1029,10 @@ async function heldTestState(t) {
  };
  await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));
  await client.prepareJournals(true);
- const write=n=>{
+ const write=(n,dispatch='ordered')=>{
   const entries=[{key:'CURRENT_UNIT_ID',content:'Unit '+n,timeStamp:n}];
   client.captureTestState(entries);
-  return client.testWrite('state','1',entries);
+  return client.testWrite('state','1',entries,false,dispatch);
  };
  return {client,storage:f.storage,sent,replies,logs,write,attempts};
 }
@@ -2760,4 +2760,54 @@ test('navigation observes synchronous receipts without a timer while saved barri
     assert.deepEqual(emitted, ['navigate', 'terminate']);
     subscription.unsubscribe();
   } finally { f.finish(); }
+});
+
+test('a fast return sends the next position while its committed predecessor receipt is delayed', async t => {
+  const {storage, sent, replies, write} = await heldTestState(t);
+  const first = rx.firstValueFrom(write(1, 'position'));
+  const second = rx.firstValueFrom(write(2, 'position'));
+  await turn();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].base.previousDeliveryId, sent[0].id);
+  replies[1](stateAck());
+  await second;
+  assert.ok(storage.length, 'the earlier position must retain its own receipt');
+  replies[0](stateAck());
+  await first;
+  assert.equal(storage.length, 0);
+});
+
+test('a position sent before its dependency commits waits before retrying the same packet', async t => {
+  const {storage, sent, replies, write, attempts} = await heldTestState(t);
+  const first = rx.firstValueFrom(write(1, 'position'));
+  const second = rx.firstValueFrom(write(2, 'position'));
+  await turn();
+  replies[1](new Response('', {status: 425}));
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(sent.length, 2);
+  const retry = rx.firstValueFrom(attempts.pipe(ops.timeout(3000)));
+  replies[0](stateAck());
+  await first;
+  assert.equal(await retry, 3);
+  assert.deepEqual(sent[2], sent[1]);
+  replies[2](stateAck());
+  await second;
+  assert.equal(storage.length, 0);
+});
+
+test('mixed controller state stays ordered alongside in-flight positions', async t => {
+  const {client, sent, replies, write} = await heldTestState(t);
+  const first = rx.firstValueFrom(write(1, 'position'));
+  const entries = [{key: 'CURRENT_UNIT_ID', content: 'next', timeStamp: 2},
+    {key: 'FOCUS', content: 'HAS', timeStamp: 3}];
+  client.captureTestState(entries);
+  const second = rx.firstValueFrom(client.testWrite('state', '1', entries, false, 'position'));
+  await turn();
+  assert.equal(sent.length, 1);
+  replies[0](stateAck());
+  await first;
+  await turn();
+  assert.deepEqual(sent[1].body, entries);
+  replies[1](stateAck());
+  await second;
 });
