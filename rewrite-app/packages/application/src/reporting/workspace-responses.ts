@@ -1,3 +1,4 @@
+import { nativeDataParts, nativeResponseType } from "./unit-response.js";
 import { serializeVeronaUnitResponse } from "@testcenter-rewrite-app/contracts";
 import type {
   ContentRelease,
@@ -94,8 +95,8 @@ export const mergeNativeUnitResponses = async (
     }
     responses.set(unitKey, serializeVeronaUnitResponse({
       unitState: {
-        dataParts: Object.fromEntries(unit.parts.map(part => [part.id, part.content])),
-        unitStateDataType: unit.parts.at(-1)?.responseType
+        dataParts: Object.fromEntries(nativeDataParts(unit)),
+        unitStateDataType: nativeResponseType(unit)
       }
     }));
   }
