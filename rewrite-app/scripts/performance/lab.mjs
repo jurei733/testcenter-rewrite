@@ -142,7 +142,8 @@ export async function withLab(roots, run) {
       const processSnapshot = api.snapshot;
       async function snapshot() {
         const {rows: [sql]} = await control.query(
-          'SELECT sum(calls)::float8 AS calls, sum(rows)::float8 AS rows FROM pg_stat_statements ' +
+          'SELECT sum(calls)::float8 AS calls, sum(rows)::float8 AS rows, ' +
+          'sum(total_exec_time)::float8 AS "sqlExecMs" FROM pg_stat_statements ' +
           'WHERE dbid = (SELECT oid FROM pg_database WHERE datname=$1)', [side]);
         return {...sql, ...await processSnapshot()};
       }

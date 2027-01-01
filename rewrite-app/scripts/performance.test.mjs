@@ -92,6 +92,11 @@ test('all pairs missing the same time and extra writes in a single session fail 
   }))}));
   const check = () => summarize(pairs, {[key]: 1});
   check();
+  assert.throws(() => summarize(pairs.map(p => ({...p, key: '11/instrumented-2'})),
+    {'11/instrumented-2': 1}), /visibleStartMs/);
+  pairs[2].sides[1].timings[1].putMs = -1;
+  assert.throws(check, /putMs/);
+  pairs[2].sides[1].timings[1].putMs = 1;
   pairs[2].sides[1].timings[1].writes++;
   assert.throws(check, /response writes/);
   for (const pair of pairs) for (const side of pair.sides) delete side.metrics.putMs;

@@ -219,6 +219,10 @@ async function verify(mode, fixture, admin) {
   try {
     const entry = await launchOwnedNativeParticipant(page, base, user(mode), password, booklet);
     assert.equal(entry.id, id);
+    if (mode === 'return' || mode === 'confirmed') {
+      const current = await read('/test/' + id, entry.token);
+      assert.equal(current.laststate.CURRENT_UNIT_ID, first, 'Reopen at last visible Unit after immediate close');
+    }
     const saved = await read('/test/' + id + '/unit/' + first, entry.token);
     if (expected) assert.deepEqual(saved.dataParts, parts);
     else assert.ok(!saved.dataParts?.answers?.includes('VALUE_CHANGED'));

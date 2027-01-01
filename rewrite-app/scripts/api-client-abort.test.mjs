@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { ClientRequestAbortedError, readRequestChunks } from "../apps/api/dist/apps/api/src/http/request-body.js";
+import { ClientRequestAbortedError, readRequestChunks, nativeTestBodyReader, RequestBodyTooLargeError } from "../apps/api/dist/apps/api/src/http/request-body.js";
 import { createServerRequestFailureGate } from "./server-request-failure-gate.mjs";
 
 const api = new URL("../apps/api/dist/apps/api/src/index.js", import.meta.url).href;
@@ -151,3 +151,54 @@ for (const holdCompleteBody of [false, true]) test(`a real ${holdCompleteBody ? 
     await closed;
   }
 });
+
+const limits = {maxJsonBodyBytes: 16384, maxParticipantProgressJsonBodyBytes: 32768};
+function positionPacket(body, options = {}) {
+  let consumed = 0;
+  const request = {
+    method: 'PATCH',
+    headers: {authtoken: 'participant', 'x-native-delivery-id': 'id', 'x-native-state-base': '{}',
+      'content-length': String(Buffer.byteLength(body)), ...options.headers},
+    async *[Symbol.asyncIterator]() {
+      consumed++;
+      if (options.aborted) {
+        this.aborted = true;
+        throw Object.assign(new Error('interrupted'), {code: 'ECONNRESET'});
+      }
+      yield Buffer.from(body);
+    }
+  };
+  return {
+    read: nativeTestBodyReader(request, options.path ?? '/test/1/state', options.limits ?? limits),
+    consumed: () => consumed
+  };
+}
+
+test('small native state packets are consumed once during access checks and parsed only when authorized', async () => {
+  const valid = positionPacket('[{"key":"CURRENT_UNIT_ID","content":"first"}]');
+  const invalid = positionPacket('{');
+  const aborted = positionPacket('[]', {aborted: true});
+  await delay(0);
+  assert.equal(valid.consumed(), 1);
+  assert.equal(invalid.consumed(), 1);
+  assert.deepEqual(await valid.read(), [{key: 'CURRENT_UNIT_ID', content: 'first'}]);
+  assert.equal(valid.consumed(), 1);
+  await assert.rejects(invalid.read(), SyntaxError);
+  await assert.rejects(aborted.read(), ClientRequestAbortedError);
+  await assert.rejects(positionPacket('[1]', {headers: {'content-length': '2'}}).read(), RequestBodyTooLargeError);
+});
+
+test('early reads respect the configured limit, route, native headers and maximum retained size', async () => {
+  for (const options of [{path: '/test/1/unit/A/state'}, {headers: {authtoken: undefined}},
+    {headers: {'content-length': undefined}}, {headers: {'content-length': '8193'}},
+    {headers: {'x-native-delivery-id': undefined}}, {headers: {'x-native-state-base': undefined}}]) {
+    const packet = positionPacket('[]', options);
+    await delay(0);
+    assert.equal(packet.consumed(), 0);
+    assert.deepEqual(await packet.read(), []);
+  }
+  const large = positionPacket('[]', {limits: {...limits, maxJsonBodyBytes: 1}});
+  await assert.rejects(large.read(), RequestBodyTooLargeError);
+  assert.equal(large.consumed(), 0);
+});
+

@@ -11,6 +11,7 @@ export async function measure(api, operation) {
   const after = await api.snapshot();
   const delta = key => after[key] - before[key];
   return {result, metrics: {ms, ...('calls' in before ? {calls: delta('calls'), rows: delta('rows')} : {}),
+    ...('sqlExecMs' in before ? {sqlExecMs: delta('sqlExecMs')} : {}),
     cpuMs: delta('cpuMs'), busyMs: delta('busyMs'), peakKiB: after.peakKiB,
     loopP99Ms: after.loopP99Ms, loopMaxMs: after.loopMaxMs, loopSamples: after.loopSamples}};
 }
@@ -151,8 +152,11 @@ export async function sessions(api, codes, browser) {
   const {metrics, result} = await measure(api, () => Promise.all(codes.map(code => trial(api, code, browser))));
   // A parallel group is one observation. Keep individual timings for diagnosis.
   const timings = result.map(({code, value, ...times}) => times);
-  metrics.sessionsPerSecond = codes.length * 1000 / metrics.ms;
   const worst = Object.fromEntries(Object.keys(timings[0]).map(key => [key, Math.max(...timings.map(row => row[key]))]));
+  // The slowest visible interaction ends a browser group. Waiting for the
+  // final state receipt and releasing contexts are outside that duration.
+  if (browser) metrics.ms = worst.sessionMs;
+  metrics.sessionsPerSecond = codes.length * 1000 / metrics.ms;
   return {metrics: {...metrics, ...worst}, timings, answers: result.map(({code, value}) => [code, value])};
 }
 

@@ -30,11 +30,14 @@ function interval(pairs, tail) {
   return {loss, lower, upper, verdict};
 }
 
-const diagnostics = new Set(['cpuMs', 'busyMs', 'blockedMs', 'loopMaxMs', 'loopP99Ms']);
+const diagnostics = new Set(['sqlExecMs', 'cpuMs', 'busyMs', 'blockedMs', 'loopMaxMs', 'loopP99Ms']);
 
 const http = ['startMs', 'saveMs', 'updateMs', 'sessionMs'];
 const browser = ['coldMs', 'loginMs', 'startMs', 'pageMs', 'saveMs', 'nextMs', 'backMs', 'putMs',
   'queueMs', 'sessionMs', 'requests', 'writes', 'reads', 'bytes', 'blockedMs'];
+const instrumented = [...browser, 'visibleStartMs', 'visibleLoginMs', 'visiblePageMs', 'visibleNextMs',
+  'visibleBackMs', 'verifiedAnswer', 'untilClickMs', 'testReplyMs', 'scriptMs', 'confirmedMs', 'openingScripts'];
+const sessionFields = {http, browser, instrumented};
 const scenarios = {
   import: ['uploadMs', 'catalogMs'],
   'monitor-web': ['descendingMs', 'clearMs', 'ascendingMs', 'requests', 'sortRequests', 'bytes', 'blockedMs'],
@@ -45,10 +48,10 @@ const scenarios = {
 function checkSample(key, {metrics, timings}) {
   const name = key.split('/')[1];
   const session = /^(browser|http|instrumented)(?:-(\d+))?$/.exec(name);
-  const fields = session ? session[1] === 'http' ? http : browser : scenarios[name];
+  const fields = session ? sessionFields[session[1]] : scenarios[name];
   assert.ok(fields, 'Unknown scenario ' + key);
   const required = (row, names) => {
-    for (const field of names) assert.ok(Number.isFinite(row[field]), 'Incomplete metrics for ' + key + '/' + field);
+    for (const field of names) assert.ok(Number.isFinite(row[field]) && row[field] >= 0, 'Incomplete metrics for ' + key + '/' + field);
   };
   required(metrics, ['ms', ...fields]);
   if (!session) return;
@@ -56,7 +59,8 @@ function checkSample(key, {metrics, timings}) {
   assert.equal(timings?.length, Number(session[2] ?? 1), 'Missing individual timing ' + key);
   for (const row of timings) {
     required(row, fields);
-    if (fields === browser) {
+    if (fields === instrumented) assert.equal(row.verifiedAnswer, 1, 'Unverified answer ' + key);
+    if (fields !== http) {
       // One answer and one automatic response in the second Unit. Polls vary independently.
       assert.equal(row.writes, 2, 'Unexpected response writes ' + key);
       assert.equal(row.reads, 1, 'Unexpected unit reads ' + key);
