@@ -68,10 +68,10 @@ export async function versionedExport(api, expected) {
   const {workspaceKey} = items[0];
   const scope = workspaces + '/' + encodeURIComponent(workspaceKey);
   // One run per participant in this fixture. Read ownership independently before timing.
-  const items = api.sessionOwners ? await api.sessionOwners() :
+  const sessions = api.sessionOwners ? await api.sessionOwners() :
     (await request(api, 'GET', scope + '/participant-sessions?limit=500&groupKey=' +
       encodeURIComponent(group), sessionToken)).json().items;
-  const owners = sessionOwners(items, expected);
+  const owners = sessionOwners(sessions, expected);
   const base = scope + '/exports/responses.csv';
   let first;
   return async method => {
