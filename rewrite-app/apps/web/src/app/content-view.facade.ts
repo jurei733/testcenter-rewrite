@@ -1,3 +1,5 @@
+import * as actions from "./content-actions";
+import { formatStudyDate } from "./study-date";
 import {
   createSourceDocumentPreviewItems,
   estimateSourceDocumentBookletCount
@@ -444,260 +446,7 @@ export class ContentViewFacade {
   }
 
   get contentActionItems(): RecordCollectionItem[] {
-    const sourcePackageDetail = parseJsonDocument<GetSourcePackageResponse>(
-      this.content.sourcePackageDetailView
-    )?.sourcePackageDetail;
-    const importJobDetail = parseJsonDocument<GetImportJobResponse>(
-      this.content.importJobDetailView
-    )?.importJobDetail;
-    const readiness = parseJsonDocument<GetContentReleaseActivationReadinessResponse>(
-      this.content.contentReleaseActivationReadinessView
-    )?.activationReadiness;
-    const releaseDetail = parseJsonDocument<GetContentReleaseResponse>(
-      this.content.contentReleaseDetailView
-    )?.contentReleaseDetail;
-    const items: RecordCollectionItem[] = [];
-    const selectedSourcePackageId = this.content.sourcePackageId.trim();
-    const selectedImportJobId = this.content.importJobId.trim();
-    const selectedReleaseId = this.content.contentReleaseId.trim();
-
-    if (!selectedSourcePackageId) {
-      items.push({
-        headline: "Create source package",
-        subline: this.content.sourceFileName.trim() || "untitled source",
-        badges: ["intake", this.content.sourceMediaType.trim() || "media type missing"],
-        rows: [
-          {
-            label: "Document",
-            value: this.content.sourceDocument.trim()
-              ? `${this.content.sourceDocument.trim().length} chars ready`
-              : "source document missing"
-          },
-          {
-            label: "Expected Result",
-            value: "Persist an uploaded package and select it"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { contentCommand: "createSourcePackage" }
-      });
-    } else if (!sourcePackageDetail) {
-      items.push({
-        headline: "Load selected package detail",
-        subline: selectedSourcePackageId,
-        badges: ["detail read"],
-        rows: [
-          {
-            label: "Selected Package",
-            value: selectedSourcePackageId
-          },
-          {
-            label: "Expected Result",
-            value: "Show structure, import history, and release history"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { contentCommand: "loadSourcePackageDetail" }
-      });
-    }
-
-    if (sourcePackageDetail) {
-      const latestImportJob = sourcePackageDetail.importJobs[0];
-      const hasCompletedImport = sourcePackageDetail.importJobs.some(
-        importJob => importJob.status === "completed"
-      );
-      if (
-        sourcePackageDetail.sourcePackage.status === "rejected" ||
-        latestImportJob?.status === "failed"
-      ) {
-        items.push({
-          headline: "Retry failed package import",
-          subline: sourcePackageDetail.sourcePackage.fileName,
-          badges: [sourcePackageDetail.sourcePackage.status, "retry"],
-          rows: [
-            {
-              label: "Latest Import",
-              value: latestImportJob?.status ?? "none"
-            },
-            {
-              label: "Expected Result",
-              value: "Create a new import attempt with the current source document"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: { contentCommand: "retrySourcePackageImport" }
-        });
-      } else if (!hasCompletedImport) {
-        items.push({
-          headline: "Create import job",
-          subline: sourcePackageDetail.sourcePackage.fileName,
-          badges: [sourcePackageDetail.sourcePackage.status, "import"],
-          rows: [
-            {
-              label: "Attempts",
-              value: String(sourcePackageDetail.importJobs.length)
-            },
-            {
-              label: "Expected Result",
-              value: "Produce a staged content release or diagnostics"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: { contentCommand: "createImportJob" }
-        });
-      }
-    }
-
-    if (selectedImportJobId && !importJobDetail) {
-      items.push({
-        headline: "Load selected import detail",
-        subline: selectedImportJobId,
-        badges: ["detail read"],
-        rows: [
-          {
-            label: "Selected Import",
-            value: selectedImportJobId
-          },
-          {
-            label: "Expected Result",
-            value: "Show diagnostics and linked package or release"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { contentCommand: "loadImportJobDetail" }
-      });
-    }
-
-    if (importJobDetail?.importJob.status === "failed") {
-      items.push({
-        headline: "Retry this failed import",
-        subline: importJobDetail.importJob.importJobId,
-        badges: ["failed", `${importJobDetail.importJob.diagnostics.length} diagnostic(s)`],
-        rows: [
-          {
-            label: "Source Package",
-            value: importJobDetail.sourcePackage?.sourcePackageId ?? selectedSourcePackageId
-          },
-          {
-            label: "Expected Result",
-            value: "Run another import attempt for the same package"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { contentCommand: "retrySourcePackageImport" }
-      });
-    }
-
-    if (selectedReleaseId && !readiness) {
-      items.push({
-        headline: "Check release readiness",
-        subline: selectedReleaseId,
-        badges: ["activation guard"],
-        rows: [
-          {
-            label: "Selected Release",
-            value: selectedReleaseId
-          },
-          {
-            label: "Expected Result",
-            value: "Resolve whether activation is clear or blocked"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { contentCommand: "loadReleaseReadiness" }
-      });
-    }
-
-    if (readiness) {
-      const firstBlockingRun = readiness.blockingOpenRuns[0];
-      if (readiness.canActivate && readiness.contentRelease.status === "staged") {
-        items.push({
-          headline: "Activate selected release",
-          subline: readiness.contentRelease.releaseLabel,
-          badges: ["staged", "clear"],
-          rows: [
-            {
-              label: "Current Active",
-              value: readiness.activeContentReleaseId ?? "none"
-            },
-            {
-              label: "Expected Result",
-              value: "Promote this release and supersede the previous active release"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: { contentCommand: "activateContentRelease" }
-        });
-      } else if (!readiness.canActivate && firstBlockingRun) {
-        items.push({
-          headline: "Open blocking run in Runtime",
-          subline: firstBlockingRun.testRunId,
-          badges: ["blocked", firstBlockingRun.status],
-          rows: [
-            {
-              label: "Participant",
-              value: firstBlockingRun.loginKey
-            },
-            {
-              label: "Expected Result",
-              value: "Jump to the run that blocks activation"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: {
-            contentCommand: "openBlockingRunInRuntime",
-            loginKey: firstBlockingRun.loginKey,
-            groupKey: firstBlockingRun.groupKey,
-            bookletKey: firstBlockingRun.bookletKey,
-            participantSessionId: firstBlockingRun.participantSessionId,
-            testRunId: firstBlockingRun.testRunId,
-            currentUnitKey: firstBlockingRun.currentUnitKey ?? ""
-          }
-        });
-      }
-    }
-
-    if (selectedReleaseId && !releaseDetail) {
-      items.push({
-        headline: "Load selected release detail",
-        subline: selectedReleaseId,
-        badges: ["release detail"],
-        rows: [
-          {
-            label: "Selected Release",
-            value: selectedReleaseId
-          },
-          {
-            label: "Expected Result",
-            value: "Show lineage, runtime snapshot, sessions, and runs"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { contentCommand: "loadContentReleaseDetail" }
-      });
-    }
-
-    if (items.length === 0) {
-      items.push({
-        headline: "Refresh content reads",
-        subline: this.content.contentReleaseId.trim() || "workspace content state",
-        badges: ["read model"],
-        rows: [
-          {
-            label: "Package",
-            value: selectedSourcePackageId || "none selected"
-          },
-          {
-            label: "Expected Result",
-            value: "Reload package, import, release, session, and activity lists"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { contentCommand: "refreshContentReads" }
-      });
-    }
-
-    return items;
+    return actions.contentActionItems(this.content);
   }
 
   get sourcePackageItems(): RecordCollectionItem[] {
@@ -763,7 +512,7 @@ export class ContentViewFacade {
           },
           {
             label: "Uploaded",
-            value: this.formatDateTime(item.sourcePackage.uploadedAt)
+            value: formatStudyDate(item.sourcePackage.uploadedAt)
           }
         ],
         selected:
@@ -1064,7 +813,7 @@ export class ContentViewFacade {
           {
             label: "Finished",
             value: item.importJob.finishedAt
-              ? this.formatDateTime(item.importJob.finishedAt)
+              ? formatStudyDate(item.importJob.finishedAt)
               : "not finished"
           },
           {
@@ -1122,7 +871,7 @@ export class ContentViewFacade {
           {
             label: "Activated",
             value: item.contentRelease.activatedAt
-              ? this.formatDateTime(item.contentRelease.activatedAt)
+              ? formatStudyDate(item.contentRelease.activatedAt)
               : "not activated"
           }
         ],
@@ -1159,7 +908,7 @@ export class ContentViewFacade {
           { label: "Media Type", value: detail.sourcePackage.mediaType },
           {
             label: "Uploaded",
-            value: this.formatDateTime(detail.sourcePackage.uploadedAt)
+            value: formatStudyDate(detail.sourcePackage.uploadedAt)
           }
         ],
         selected:
@@ -1400,12 +1149,12 @@ export class ContentViewFacade {
         rows: [
           {
             label: "Created",
-            value: this.formatDateTime(importJob.createdAt)
+            value: formatStudyDate(importJob.createdAt)
           },
           {
             label: "Finished",
             value: importJob.finishedAt
-              ? this.formatDateTime(importJob.finishedAt)
+              ? formatStudyDate(importJob.finishedAt)
               : "not finished"
           }
         ],
@@ -1430,12 +1179,12 @@ export class ContentViewFacade {
         rows: [
           {
             label: "Created",
-            value: this.formatDateTime(release.createdAt)
+            value: formatStudyDate(release.createdAt)
           },
           {
             label: "Activated",
             value: release.activatedAt
-              ? this.formatDateTime(release.activatedAt)
+              ? formatStudyDate(release.activatedAt)
               : "not activated"
           }
         ],
@@ -1465,7 +1214,7 @@ export class ContentViewFacade {
         rows: [
           {
             label: "Created",
-            value: this.formatDateTime(detail.importJob.createdAt)
+            value: formatStudyDate(detail.importJob.createdAt)
           },
           {
             label: "Diagnostics",
@@ -1564,7 +1313,7 @@ export class ContentViewFacade {
           },
           {
             label: "Uploaded",
-            value: this.formatDateTime(detail.sourcePackage.uploadedAt)
+            value: formatStudyDate(detail.sourcePackage.uploadedAt)
           }
         ],
         selected:
@@ -1587,12 +1336,12 @@ export class ContentViewFacade {
         rows: [
           {
             label: "Created",
-            value: this.formatDateTime(detail.contentRelease.createdAt)
+            value: formatStudyDate(detail.contentRelease.createdAt)
           },
           {
             label: "Activated",
             value: detail.contentRelease.activatedAt
-              ? this.formatDateTime(detail.contentRelease.activatedAt)
+              ? formatStudyDate(detail.contentRelease.activatedAt)
               : "not activated"
           }
         ],
@@ -1688,7 +1437,7 @@ export class ContentViewFacade {
                     .join(" | ")
                 : "No roster warnings"
             },
-            { label: "Imported", value: this.formatDateTime(entry.importedAt) }
+            { label: "Imported", value: formatStudyDate(entry.importedAt) }
           ],
           selected: this.uiState.runtime.loginKey.trim() === entry.loginKey,
           actionLabel: "Open In Runtime",
@@ -1860,7 +1609,7 @@ export class ContentViewFacade {
         rows: [
           {
             label: "Created",
-            value: this.formatDateTime(detail.importJob.createdAt)
+            value: formatStudyDate(detail.importJob.createdAt)
           },
           {
             label: "Diagnostics",
@@ -1892,7 +1641,7 @@ export class ContentViewFacade {
           },
           {
             label: "Uploaded",
-            value: this.formatDateTime(detail.sourcePackage.uploadedAt)
+            value: formatStudyDate(detail.sourcePackage.uploadedAt)
           }
         ],
         selected:
@@ -2095,7 +1844,7 @@ export class ContentViewFacade {
             },
             {
               label: "Created",
-              value: this.formatDateTime(participantSession.createdAt)
+              value: formatStudyDate(participantSession.createdAt)
             },
             {
               label: "Release",
@@ -2168,7 +1917,7 @@ export class ContentViewFacade {
             },
             {
               label: "Updated",
-              value: this.formatDateTime(testRun.updatedAt)
+              value: formatStudyDate(testRun.updatedAt)
             }
           ],
           selected: this.uiState.runtime.testRunId.trim() === testRun.testRunId,
@@ -2973,8 +2722,4 @@ export class ContentViewFacade {
     });
   }
 
-  private formatDateTime(value: string): string {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-  }
 }

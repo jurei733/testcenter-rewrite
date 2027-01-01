@@ -1220,87 +1220,137 @@ export class ParticipantViewFacade {
     return { pending: this.pendingVeronaSave, optimistic: this.optimisticVeronaResponse, ephemeral: this.ephemeralUnitResponses };
   }
 
+  private entryPlayer(): ParticipantPlayerState {
+    const hasParticipantSession = Boolean(this.runtime.participantSessionId.trim());
+    const controller = this.consoleRun;
+    const mode = controller ? participantExecutionModeDefinitions[controller.executionMode ?? defaultParticipantExecutionMode] : null;
+    const booklet = controller ? this.assignedBooklets.find(entry => entry.bookletKey === controller.bookletAssignmentKey || entry.sourceBookletKey === controller.bookletKey) : null;
+    return {
+      headline: hasParticipantSession
+        ? "Session ready"
+        : this.participantCodeRequired
+          ? "Participant code required"
+        : "Sign in to start",
+      detail: hasParticipantSession
+        ? "Resume the session to launch or continue the current run."
+        : this.participantCodeRequired
+          ? "Enter the second code assigned by the test supervisor, then sign in again."
+        : "Enter your workspace and login key, then sign in.",
+      displayNameLabel:
+        this.runtime.participantDisplayName.trim() ||
+        this.runtime.loginKey.trim() ||
+        "No participant name yet",
+      loginLabel: this.runtime.loginKey.trim() || "No login yet",
+      groupLabel: this.participantGroupLabel || this.runtime.groupKey.trim() || "No group yet",
+      sessionLabel: this.runtime.participantSessionId.trim() || "No session yet",
+      sessionEntryLink: this.createParticipantSessionEntryLink(),
+      bookletLabel: booklet?.displayLabel ?? "No booklet loaded",
+      unitLabel: "No unit loaded",
+      unitDescription: "No unit description available yet.",
+      unitContent: "Start or resume a session to load the current unit prompt.",
+      unitKey: "n/a",
+      unitPosition: "n/a",
+      unitNavigationLabel: "",
+      executionMode: mode?.mode ?? "n/a",
+      executionModeLabel: mode?.label ?? "No execution mode loaded",
+      responsePersistenceLabel: "No run loaded",
+      unitOverviewLabel: "No units loaded",
+      unitItems: [],
+      responseProgressLabel: "0 / 0 responses saved",
+      missingResponseLabel: "No booklet loaded",
+      progressPercent: 0,
+      completionLabel: "Not started",
+      completionReadinessLabel: "Not ready",
+      completionReadinessDetail:
+        "Start or resume a test before checking completion readiness.",
+      completionReadinessState: "idle",
+      isComplete: false,
+      previousUnitKey: null,
+      nextUnitKey: null,
+      runStatus: controller?.status ?? (hasParticipantSession ? "signed_in" : "idle"),
+      runId: this.runtime.testRunId.trim() || "no run yet",
+      nextStepLabel: hasParticipantSession ? "Start test" : "Sign in",
+      nextStepDetail: hasParticipantSession
+        ? "Use the starter test action to open the assigned booklet."
+        : "Enter the assigned workspace and login key first.",
+      actions: [],
+      canSaveProgress: false,
+      showUnitMenu: false,
+      showUnitNavigationList: false,
+      showPreviousUnitControl: true,
+      showNextUnitControl: true,
+      canGoPreviousUnit: false,
+      canGoNextUnit: false,
+      canRequestPreviousUnit: false,
+      canRequestNextUnit: false,
+      canResumeRun: false,
+      canComplete: false,
+      canReview: false,
+      canClearSession: hasParticipantSession && !this.pendingVeronaSave,
+      saveProgressLabel: "Save Progress",
+      unitResponse: "",
+      draftStateLabel: "No response loaded",
+      draftStateDetail: "Start or resume a test before writing an answer.",
+      hasUnsavedResponse: false,
+      navigationNoticeTitle: "",
+      navigationNotice: "",
+      nextTestletGate: null,
+      testletTimer: null,
+      timerLifecycleEvent: null,
+      leaveLock: null
+    };
+  }
+
+  private playerUnitItems(
+    currentState: ParticipantCurrentRunStateResponse["currentRunState"],
+    unitIndex: number,
+    listEnabled: boolean,
+    backwardAllowed: boolean,
+    forwardAllowed: boolean
+  ) {
+    return (currentState.bookletUnits ?? []).map((unit, index) => {
+      const label = unit.displayLabel || unit.unitKey;
+      const isCurrent = unit.unitKey === (currentState.currentUnit.unitKey ?? "");
+      const hasResponse = this.hasSavedResponse(currentState, unit.unitKey);
+      const statusLabel = isCurrent
+        ? hasResponse
+          ? "Current answered"
+          : "Current"
+        : unit.isLocked
+          ? "Locked"
+          : hasResponse
+          ? "Answered"
+          : "Open";
+      return {
+        unitKey: unit.unitKey,
+        label,
+        navigationLabel: unit.shortLabel?.trim() || `${index + 1}`,
+        position: `${index + 1}`,
+        statusLabel,
+        accessibilityLabel: [
+          `Unit ${index + 1}: ${label}`,
+          isCurrent ? "current" : "not current",
+          hasResponse ? "answered" : "unanswered",
+          unit.isLocked ? "locked" : "available"
+        ].join(", "),
+        isCurrent,
+        isLocked: unit.isLocked,
+        hasResponse,
+        canOpen:
+          listEnabled &&
+          !isCurrent &&
+          !unit.isLocked &&
+          (index < unitIndex
+            ? backwardAllowed
+            : forwardAllowed)
+      };
+    });
+  }
+
   get player(): ParticipantPlayerState {
     const currentState = this.readCurrentRunState();
     if (!currentState) {
-      const hasParticipantSession = Boolean(this.runtime.participantSessionId.trim());
-      const controller = this.consoleRun;
-      const mode = controller ? participantExecutionModeDefinitions[controller.executionMode ?? defaultParticipantExecutionMode] : null;
-      const booklet = controller ? this.assignedBooklets.find(entry => entry.bookletKey === controller.bookletAssignmentKey || entry.sourceBookletKey === controller.bookletKey) : null;
-      return {
-        headline: hasParticipantSession
-          ? "Session ready"
-          : this.participantCodeRequired
-            ? "Participant code required"
-          : "Sign in to start",
-        detail: hasParticipantSession
-          ? "Resume the session to launch or continue the current run."
-          : this.participantCodeRequired
-            ? "Enter the second code assigned by the test supervisor, then sign in again."
-          : "Enter your workspace and login key, then sign in.",
-        displayNameLabel:
-          this.runtime.participantDisplayName.trim() ||
-          this.runtime.loginKey.trim() ||
-          "No participant name yet",
-        loginLabel: this.runtime.loginKey.trim() || "No login yet",
-        groupLabel: this.participantGroupLabel || this.runtime.groupKey.trim() || "No group yet",
-        sessionLabel: this.runtime.participantSessionId.trim() || "No session yet",
-        sessionEntryLink: this.createParticipantSessionEntryLink(),
-        bookletLabel: booklet?.displayLabel ?? "No booklet loaded",
-        unitLabel: "No unit loaded",
-        unitDescription: "No unit description available yet.",
-        unitContent: "Start or resume a session to load the current unit prompt.",
-        unitKey: "n/a",
-        unitPosition: "n/a",
-        unitNavigationLabel: "",
-        executionMode: mode?.mode ?? "n/a",
-        executionModeLabel: mode?.label ?? "No execution mode loaded",
-        responsePersistenceLabel: "No run loaded",
-        unitOverviewLabel: "No units loaded",
-        unitItems: [],
-        responseProgressLabel: "0 / 0 responses saved",
-        missingResponseLabel: "No booklet loaded",
-        progressPercent: 0,
-        completionLabel: "Not started",
-        completionReadinessLabel: "Not ready",
-        completionReadinessDetail:
-          "Start or resume a test before checking completion readiness.",
-        completionReadinessState: "idle",
-        isComplete: false,
-        previousUnitKey: null,
-        nextUnitKey: null,
-        runStatus: controller?.status ?? (hasParticipantSession ? "signed_in" : "idle"),
-        runId: this.runtime.testRunId.trim() || "no run yet",
-        nextStepLabel: hasParticipantSession ? "Start test" : "Sign in",
-        nextStepDetail: hasParticipantSession
-          ? "Use the starter test action to open the assigned booklet."
-          : "Enter the assigned workspace and login key first.",
-        actions: [],
-        canSaveProgress: false,
-        showUnitMenu: false,
-        showUnitNavigationList: false,
-        showPreviousUnitControl: true,
-        showNextUnitControl: true,
-        canGoPreviousUnit: false,
-        canGoNextUnit: false,
-        canRequestPreviousUnit: false,
-        canRequestNextUnit: false,
-        canResumeRun: false,
-        canComplete: false,
-        canReview: false,
-        canClearSession: hasParticipantSession && !this.pendingVeronaSave,
-        saveProgressLabel: "Save Progress",
-        unitResponse: "",
-        draftStateLabel: "No response loaded",
-        draftStateDetail: "Start or resume a test before writing an answer.",
-        hasUnsavedResponse: false,
-        navigationNoticeTitle: "",
-        navigationNotice: "",
-        nextTestletGate: null,
-        testletTimer: null,
-        timerLifecycleEvent: null,
-        leaveLock: null
-      };
+      return this.entryPlayer();
     }
 
     const availableActions = currentState.availableActions;
@@ -1333,45 +1383,13 @@ export class ParticipantViewFacade {
     const canNavigateUnits =
       currentState.testRun.status === "running" &&
       availableActions.includes("save_progress");
-    const unitItems = bookletUnits.map((unit, index) => {
-      const label = unit.displayLabel || unit.unitKey;
-      const isCurrent = unit.unitKey === unitKey;
-      const hasResponse = this.hasSavedResponse(currentState, unit.unitKey);
-      const statusLabel = isCurrent
-        ? hasResponse
-          ? "Current answered"
-          : "Current"
-        : unit.isLocked
-          ? "Locked"
-          : hasResponse
-          ? "Answered"
-          : "Open";
-      return {
-        unitKey: unit.unitKey,
-        label,
-        navigationLabel: unit.shortLabel?.trim() || `${index + 1}`,
-        position: `${index + 1}`,
-        statusLabel,
-        accessibilityLabel: [
-          `Unit ${index + 1}: ${label}`,
-          isCurrent ? "current" : "not current",
-          hasResponse ? "answered" : "unanswered",
-          unit.isLocked ? "locked" : "available"
-        ].join(", "),
-        isCurrent,
-        isLocked: unit.isLocked,
-        hasResponse,
-        canOpen:
-          canNavigateUnits &&
-          (policy.navigation.unitMenuEnabled ||
-            Boolean(policy.navigation.unitListEnabled)) &&
-          !isCurrent &&
-          !unit.isLocked &&
-          (index < unitIndex
-            ? backwardDeniedReasons.length === 0
-            : forwardDeniedReasons.length === 0)
-      };
-    });
+    const unitItems = this.playerUnitItems(
+      currentState,
+      unitIndex,
+      canNavigateUnits && (policy.navigation.unitMenuEnabled || Boolean(policy.navigation.unitListEnabled)),
+      backwardDeniedReasons.length === 0,
+      forwardDeniedReasons.length === 0
+    );
     const answeredUnitCount = unitItems.filter(unit => unit.hasResponse).length;
     const totalUnitCount = bookletUnits.length;
     const missingUnitCount = Math.max(totalUnitCount - answeredUnitCount, 0);

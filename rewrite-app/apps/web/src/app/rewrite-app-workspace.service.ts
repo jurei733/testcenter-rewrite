@@ -39,10 +39,8 @@ import {
   createWorkspaceAction
 } from "./rewrite-app-shell.workspace-actions";
 
-export function normalizeStudyMonitorMatrixVisibleLimit(value: string): number {
-  const limit = Number.parseInt(value, 10);
-  return Number.isFinite(limit) ? Math.max(1, Math.min(limit, 200)) : 25;
-}
+import { normalizeStudyMonitorMatrixVisibleLimit } from "./study-monitor-limit";
+export { normalizeStudyMonitorMatrixVisibleLimit } from "./study-monitor-limit";
 
 @Injectable({ providedIn: "root" })
 export class RewriteAppWorkspaceService {

@@ -1,3 +1,7 @@
+import * as actions from "./runtime-actions";
+import { formatDateTime } from "./study-date";
+import * as runtimeReview from "./runtime-review";
+import * as candidates from "./operational-login-candidates";
 import {
   type RuntimeEntryLink,
   createRuntimeEntryLink,
@@ -23,7 +27,6 @@ import {
 } from "@testcenter-rewrite-app/contracts";
 import type {
   GetParticipantSessionResponse,
-  ImportParticipantRosterResponse,
   IssueMonitorRunCommandsResponse,
   ListDetailedResponsesResponse,
   ListGroupResultsResponse,
@@ -36,7 +39,6 @@ import type {
   ParticipantRuntimeStateResponse
 } from "@testcenter-rewrite-app/contracts";
 import {
-  mapOriginalTestcenterOperationalLoginToAdminRole,
   parseOriginalTestcenterOperationalLogins,
   parseParticipantRosterText
 } from "@testcenter-rewrite-app/contracts/participant-roster";
@@ -826,7 +828,7 @@ export class RuntimeViewFacade {
 
   get monitorConnectionLastEventLabel(): string {
     return this.runtime.monitorConnectionLastEventAt
-      ? this.formatDateTime(this.runtime.monitorConnectionLastEventAt)
+      ? formatDateTime(this.runtime.monitorConnectionLastEventAt)
       : "waiting for first event";
   }
 
@@ -916,12 +918,12 @@ export class RuntimeViewFacade {
             },
             {
               label: "Created",
-              value: this.formatDateTime(item.participantSession.createdAt)
+              value: formatDateTime(item.participantSession.createdAt)
             },
             {
               label: "Valid Until",
               value: item.participantSession.validUntil
-                ? this.formatDateTime(item.participantSession.validUntil)
+                ? formatDateTime(item.participantSession.validUntil)
                 : "unlimited"
             }
           ],
@@ -1014,12 +1016,12 @@ export class RuntimeViewFacade {
           },
           {
             label: "Created",
-            value: this.formatDateTime(detail.participantSession.createdAt)
+            value: formatDateTime(detail.participantSession.createdAt)
           },
           {
             label: "Valid Until",
             value: detail.participantSession.validUntil
-              ? this.formatDateTime(detail.participantSession.validUntil)
+              ? formatDateTime(detail.participantSession.validUntil)
               : "unlimited"
           }
         ],
@@ -1494,13 +1496,13 @@ export class RuntimeViewFacade {
             {
               label: "Valid From",
               value: entry.validFrom
-                ? this.formatDateTime(entry.validFrom)
+                ? formatDateTime(entry.validFrom)
                 : "immediately"
             },
             {
               label: "Valid To",
               value: entry.validTo
-                ? this.formatDateTime(entry.validTo)
+                ? formatDateTime(entry.validTo)
                 : "unlimited"
             },
             {
@@ -1509,7 +1511,7 @@ export class RuntimeViewFacade {
                 ? `${entry.validForMinutes} minute(s) after first sign-in`
                 : "unlimited"
             },
-            { label: "Imported", value: this.formatDateTime(entry.importedAt) },
+            { label: "Imported", value: formatDateTime(entry.importedAt) },
             {
               label: "Entry URL",
               value: entryUrl,
@@ -1542,131 +1544,7 @@ export class RuntimeViewFacade {
   }
 
   get operationalLoginCandidateItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<{
-      items: ImportParticipantRosterResponse["operationalLoginCandidates"];
-    }>(this.runtime.operationalLoginCandidatesView);
-    return Array.isArray(payload?.items)
-      ? payload.items.map(candidate => {
-          const roleDraft =
-            mapOriginalTestcenterOperationalLoginToAdminRole(candidate);
-          return {
-            headline: candidate.loginKey,
-            subline: roleDraft
-              ? `Ready to prepare a ${roleDraft.role} account draft`
-              : "No non-escalating account mapping is available yet",
-            badges: [
-              candidate.loginMode,
-              candidate.groupLabel?.trim() ?? candidate.groupKey ?? "group missing",
-              candidate.passwordRequired ? "password protected" : "passwordless",
-              ...(candidate.unresolvedProfileIds.length > 0
-                ? ["profile reference missing"]
-                : [])
-            ],
-            rows: [
-              { label: "Original Mode", value: candidate.loginMode },
-              {
-                label: "Original Group",
-                value: candidate.groupLabel?.trim() ?? candidate.groupKey ?? "none"
-              },
-              {
-                label: "Profiles",
-                value:
-                  candidate.monitorProfiles.length > 0
-                    ? candidate.monitorProfiles
-                        .map(
-                          profile =>
-                            `${profile.label || profile.profileId} (${profile.profileId})`
-                        )
-                        .join(" | ")
-                    : candidate.profileIds.length > 0
-                      ? candidate.profileIds.join(" | ")
-                    : "none"
-              },
-              {
-                label: "Profile Views",
-                value:
-                  candidate.monitorProfiles.length > 0
-                    ? candidate.monitorProfiles
-                        .map(profile => {
-                          const settings = profile.settings;
-                          return `${profile.profileId}: ${settings.view} view; block ${settings.blockColumn}; unit ${settings.unitColumn}; group ${settings.groupColumn}; booklet ${settings.bookletColumn}; auto-next ${settings.autoselectNextBlock}`;
-                        })
-                        .join(" | ")
-                    : "none"
-              },
-              {
-                label: "Profile Filters",
-                value:
-                  candidate.monitorProfiles.flatMap(profile =>
-                    profile.filters.map(
-                      filter => {
-                        const value = Array.isArray(filter.value)
-                          ? filter.value.join(", ")
-                          : filter.value;
-                        return `${profile.profileId}: ${filter.label || filter.target} ${filter.not ? "not " : ""}${filter.type} ${value}`;
-                      }
-                    )
-                  ).join(" | ") || "none"
-              },
-              {
-                label: "Missing Profile Definitions",
-                value:
-                  candidate.unresolvedProfileIds.length > 0
-                    ? candidate.unresolvedProfileIds.join(" | ")
-                    : "none"
-              },
-              {
-                label: "Valid From",
-                value: candidate.validFrom ?? "immediately"
-              },
-              { label: "Valid To", value: candidate.validTo ?? "unlimited" },
-              {
-                label: "Valid For",
-                value: candidate.validForMinutes
-                  ? `${candidate.validForMinutes} minute(s)`
-                  : "unlimited"
-              },
-              {
-                label: "Custom Texts",
-                value: `${Object.keys(candidate.customTexts).length} imported override(s)`
-              },
-              {
-                label: "Test Booklet List",
-                value: candidate.monitorBookletVisibility
-              },
-              {
-                label: "Migration Decision",
-                value: roleDraft
-                  ? `Create a ${roleDraft.role} account with a newly assigned password; the source password remains unavailable.`
-                  : "No safe account mapping is available for this operational login."
-              }
-            ],
-            ...(roleDraft
-              ? {
-                  actionLabel:
-                    roleDraft.role === "system_check"
-                      ? "Prepare System Check Account"
-                      : "Prepare Monitor Account",
-                  actionPayload: {
-                    operationalLoginMigration: "prepareOperationalAccount",
-                    username: candidate.loginKey,
-                    role: roleDraft.role,
-                    groupKey: roleDraft.groupKey ?? "",
-                    monitorProfilesJson: JSON.stringify(candidate.monitorProfiles),
-                    monitorBookletVisibility:
-                      candidate.monitorBookletVisibility,
-                    customTextsJson: JSON.stringify(candidate.customTexts),
-                    validFrom: candidate.validFrom ?? "",
-                    validTo: candidate.validTo ?? "",
-                    validForMinutes: candidate.validForMinutes
-                      ? String(candidate.validForMinutes)
-                      : ""
-                  }
-                }
-              : {})
-          };
-        })
-      : [];
+    return candidates.operationalLoginCandidateItems(this.runtime);
   }
 
   prepareOperationalLoginAccount(item: RecordCollectionItem): void {
@@ -1776,16 +1654,16 @@ export class RuntimeViewFacade {
           },
           {
             label: "Created",
-            value: this.formatDateTime(testRun.createdAt)
+            value: formatDateTime(testRun.createdAt)
           },
           {
             label: "Updated",
-            value: this.formatDateTime(testRun.updatedAt)
+            value: formatDateTime(testRun.updatedAt)
           },
           {
             label: "Completed",
             value: testRun.completedAt
-              ? this.formatDateTime(testRun.completedAt)
+              ? formatDateTime(testRun.completedAt)
               : "not completed"
           }
         ],
@@ -1896,7 +1774,7 @@ export class RuntimeViewFacade {
           {
             label: "Current Response",
             value: currentUnitKey
-              ? this.formatResponsePreview(unitResponses[currentUnitKey] ?? "")
+              ? runtimeReview.formatResponsePreview(unitResponses[currentUnitKey] ?? "")
               : "none"
           },
           {
@@ -1909,7 +1787,7 @@ export class RuntimeViewFacade {
           },
           {
             label: "Created",
-            value: this.formatDateTime(detail.testRun.createdAt)
+            value: formatDateTime(detail.testRun.createdAt)
           }
         ],
         selected: this.runtime.testRunId.trim() === detail.testRun.testRunId,
@@ -1960,194 +1838,7 @@ export class RuntimeViewFacade {
   }
 
   get reviewReadinessItems(): RecordCollectionItem[] {
-    const currentRunState = parseJsonDocument<ParticipantCurrentRunStateResponse>(
-      this.runtime.currentRunStateView
-    )?.currentRunState;
-    const sessionDetail = parseJsonDocument<GetParticipantSessionResponse>(
-      this.runtime.participantSessionDetailView
-    )?.participantSessionDetail;
-    const selectedRunId =
-      this.runtime.testRunId.trim() || currentRunState?.testRun.testRunId || "";
-    const selectedRun =
-      currentRunState?.testRun.testRunId === selectedRunId
-        ? currentRunState.testRun
-        : sessionDetail?.testRuns.find(testRun => testRun.testRunId === selectedRunId) ??
-          sessionDetail?.testRuns[0] ??
-          currentRunState?.testRun;
-
-    if (!selectedRun) {
-      return [];
-    }
-
-    const reviewItems = parseJsonDocument<ListReviewsResponse>(
-      this.runtime.reviewsView
-    )?.items ?? [];
-    const reviewsById = new Map(
-      [
-        ...(sessionDetail?.reviews ?? []),
-        ...reviewItems.map(item => item.review)
-      ]
-        .filter(review => review.testRunId === selectedRun.testRunId)
-        .map(review => [review.reviewId, review])
-    );
-    const reviews = [...reviewsById.values()];
-    const runReviews = reviews.filter(review => review.unitKey === null);
-    const bookletUnits =
-      currentRunState?.testRun.testRunId === selectedRun.testRunId
-        ? currentRunState.bookletUnits
-        : [];
-    const responseEntries = Object.entries(selectedRun.unitResponses ?? {});
-    const unitKeys = [
-      ...bookletUnits.map(unit => unit.unitKey),
-      ...responseEntries.map(([unitKey]) => unitKey)
-    ].filter((unitKey, index, all) => unitKey && all.indexOf(unitKey) === index);
-    const answeredCount = unitKeys.filter(
-      unitKey => (selectedRun.unitResponses?.[unitKey] ?? "").trim().length > 0
-    ).length;
-    const expectedCount = unitKeys.length;
-    const missingCount = Math.max(expectedCount - answeredCount, 0);
-    const unitReviewCount = reviews.filter(review => review.unitKey !== null).length;
-    const participantLabel =
-      sessionDetail?.participantRosterEntry?.displayName ??
-      currentRunState?.participantSession.loginKey ??
-      sessionDetail?.participantSession.loginKey ??
-      (this.runtime.loginKey.trim() || "selected participant");
-    const selectedParticipantSession =
-      currentRunState?.testRun.testRunId === selectedRun.testRunId
-        ? currentRunState.participantSession
-        : sessionDetail?.participantSession ?? null;
-    const latestReview = reviews
-      .slice()
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
-
-    const items: RecordCollectionItem[] = [
-      {
-        headline: "Review readiness",
-        subline: `${participantLabel} · ${selectedRun.testRunId}`,
-        badges: [
-          selectedRun.status,
-          `${answeredCount} / ${expectedCount} answered`,
-          `${reviews.length} review(s)`
-        ],
-        rows: [
-          { label: "Run", value: selectedRun.testRunId },
-          { label: "Booklet", value: selectedRun.bookletKey },
-          {
-            label: "Booklet Assignment",
-            value: selectedRun.bookletAssignmentKey ?? selectedRun.bookletKey
-          },
-          {
-            label: "Missing Responses",
-            value: missingCount === 0 ? "none" : String(missingCount)
-          },
-          { label: "Unit Reviews", value: String(unitReviewCount) },
-          { label: "Whole Run Reviews", value: String(runReviews.length) },
-          {
-            label: "Latest Review",
-            value: latestReview
-              ? `${latestReview.category} by ${latestReview.reviewerId}`
-              : "none"
-          }
-        ],
-        selected: this.runtime.testRunId.trim() === selectedRun.testRunId,
-        actionLabel: "Select Run",
-        actionPayload: {
-          testRunId: selectedRun.testRunId,
-          currentUnitKey: selectedRun.currentUnitKey ?? "",
-          participantSessionId: selectedRun.participantSessionId,
-          loginKey: selectedParticipantSession?.loginKey ?? "",
-          groupKey: selectedParticipantSession?.groupKey ?? "",
-          bookletKey: selectedRun.bookletKey,
-          displayName: sessionDetail?.participantRosterEntry?.displayName ?? ""
-        }
-      }
-    ];
-
-    items.push(
-      ...unitKeys.map((unitKey, index) => {
-        const unit = bookletUnits.find(entry => entry.unitKey === unitKey);
-        const response = selectedRun.unitResponses?.[unitKey] ?? "";
-        const unitReviews = reviews.filter(review => review.unitKey === unitKey);
-        const latestUnitReview = unitReviews
-          .slice()
-          .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
-
-        return {
-          headline: unit?.displayLabel || unitKey,
-          subline: `${index + 1} / ${unitKeys.length} · ${unitKey}`,
-          badges: [
-            response.trim() ? "answered" : "missing response",
-            unitReviews.length > 0 ? "reviewed" : "needs review",
-            `${response.length} char(s)`
-          ],
-          rows: [
-            { label: "Response", value: this.formatResponsePreview(response) },
-            { label: "Reviews", value: String(unitReviews.length) },
-            {
-              label: "Latest Review",
-              value: latestUnitReview
-                ? `${latestUnitReview.category}: ${this.formatResponsePreview(
-                    latestUnitReview.comment
-                  )}`
-                : "none"
-            },
-            {
-              label: "Updated",
-              value: latestUnitReview
-                ? this.formatDateTime(latestUnitReview.updatedAt)
-                : this.formatDateTime(selectedRun.updatedAt)
-            }
-          ],
-          selected:
-            this.runtime.testRunId.trim() === selectedRun.testRunId &&
-            this.runtime.currentUnitKey.trim() === unitKey,
-          actionLabel: "Select Review Scope",
-          actionPayload: {
-            testRunId: selectedRun.testRunId,
-            currentUnitKey: unitKey,
-            participantSessionId: selectedRun.participantSessionId,
-            loginKey: selectedParticipantSession?.loginKey ?? "",
-            groupKey: selectedParticipantSession?.groupKey ?? "",
-            bookletKey: selectedRun.bookletKey,
-            reviewId: latestUnitReview?.reviewId ?? "",
-            reviewerId: latestUnitReview?.reviewerId ?? "",
-            reviewCategory: latestUnitReview?.category ?? "",
-            reviewComment: latestUnitReview?.comment ?? ""
-          }
-        };
-      })
-    );
-
-    if (runReviews.length > 0) {
-      items.push(
-        ...runReviews.map(review => ({
-          headline: `Whole run · ${review.category}`,
-          subline: review.reviewId,
-          badges: [review.reviewerId, "whole run"],
-          rows: [
-            { label: "Comment", value: this.formatResponsePreview(review.comment) },
-            { label: "Run", value: review.testRunId },
-            { label: "Updated", value: this.formatDateTime(review.updatedAt) }
-          ],
-          selected: this.runtime.reviewId.trim() === review.reviewId,
-          actionLabel: "Select Review",
-          actionPayload: {
-            reviewId: review.reviewId,
-            testRunId: review.testRunId,
-            currentUnitKey: "",
-            participantSessionId: review.participantSessionId,
-            loginKey: selectedParticipantSession?.loginKey ?? "",
-            groupKey: selectedParticipantSession?.groupKey ?? "",
-            bookletKey: selectedRun.bookletKey,
-            reviewerId: review.reviewerId,
-            reviewCategory: review.category,
-            reviewComment: review.comment
-          }
-        }))
-      );
-    }
-
-    return items;
+    return runtimeReview.reviewReadinessItems(this.runtime);
   }
 
   get detailedResponseItems(): RecordCollectionItem[] {
@@ -2198,12 +1889,12 @@ export class RuntimeViewFacade {
             item.participantRosterEntry ? "roster" : "ad hoc"
           ],
           rows: [
-            { label: "Response", value: this.formatResponsePreview(item.response) },
+            { label: "Response", value: runtimeReview.formatResponsePreview(item.response) },
             { label: "Login", value: item.loginKey },
             { label: "Group", value: item.groupKey || "unknown" },
             { label: "Session", value: item.participantSessionId },
             { label: "Test Run", value: item.testRunId },
-            { label: "Updated", value: this.formatDateTime(item.updatedAt) }
+            { label: "Updated", value: formatDateTime(item.updatedAt) }
           ],
           selected:
             this.runtime.testRunId.trim() === item.testRunId &&
@@ -2246,7 +1937,7 @@ export class RuntimeViewFacade {
         { label: "Units Minimum", value: String(item.numUnitsMin) },
         { label: "Units Maximum", value: String(item.numUnitsMax) },
         { label: "Units Average", value: item.numUnitsAvg.toFixed(1) },
-        { label: "Last Test Activity", value: this.formatDateTime(item.lastChangeAt) }
+        { label: "Last Test Activity", value: formatDateTime(item.lastChangeAt) }
       ],
       selected: this.resultGroupSelection.has(item.groupKey),
       actionLabel: "Use Result Group",
@@ -2298,7 +1989,7 @@ export class RuntimeViewFacade {
           review.testRunId
         ],
         rows: [
-          { label: "Comment", value: this.formatResponsePreview(review.comment) },
+          { label: "Comment", value: runtimeReview.formatResponsePreview(review.comment) },
           { label: "Priority", value: String(review.priority) },
           {
             label: "Categories",
@@ -2318,7 +2009,7 @@ export class RuntimeViewFacade {
           },
           { label: "Login", value: detail.participantSession.loginKey },
           { label: "Run", value: review.testRunId },
-          { label: "Updated", value: this.formatDateTime(review.updatedAt) }
+          { label: "Updated", value: formatDateTime(review.updatedAt) }
         ],
         selected:
           this.runtime.testRunId.trim() === review.testRunId &&
@@ -2413,7 +2104,7 @@ export class RuntimeViewFacade {
             },
             {
               label: "Comment",
-              value: this.formatResponsePreview(item.review.comment)
+              value: runtimeReview.formatResponsePreview(item.review.comment)
             },
             { label: "Login", value: loginKey },
             { label: "Run", value: item.review.testRunId },
@@ -2423,7 +2114,7 @@ export class RuntimeViewFacade {
             },
             {
               label: "Updated",
-              value: this.formatDateTime(item.review.updatedAt)
+              value: formatDateTime(item.review.updatedAt)
             }
           ],
           selected:
@@ -2471,7 +2162,7 @@ export class RuntimeViewFacade {
           { label: "Category", value: category || "enter category" },
           {
             label: "Comment",
-            value: comment ? this.formatResponsePreview(comment) : "enter comment"
+            value: comment ? runtimeReview.formatResponsePreview(comment) : "enter comment"
           }
         ],
         actionLabel: "Apply Suggestion",
@@ -2490,7 +2181,7 @@ export class RuntimeViewFacade {
           { label: "Reviewer", value: reviewerId || "unchanged reviewer" },
           {
             label: "Comment",
-            value: comment ? this.formatResponsePreview(comment) : "unchanged comment"
+            value: comment ? runtimeReview.formatResponsePreview(comment) : "unchanged comment"
           }
         ],
         actionLabel: "Apply Suggestion",
@@ -2805,14 +2496,14 @@ export class RuntimeViewFacade {
                   {
                     label: "Timer Expires",
                     value: activeTimer?.expiresAt
-                      ? this.formatDateTime(activeTimer.expiresAt)
+                      ? formatDateTime(activeTimer.expiresAt)
                       : activeTimer
                         ? "paused"
                         : "none"
                   },
                   {
                     label: "Last Activity",
-                    value: this.formatDateTime(openRun.updatedAt)
+                    value: formatDateTime(openRun.updatedAt)
                   }
                 ])
           ],
@@ -3071,7 +2762,7 @@ export class RuntimeViewFacade {
             {
               label: this.monitorText("gm_col_state"),
               value: latestActivityAt
-                ? this.formatDateTime(latestActivityAt)
+                ? formatDateTime(latestActivityAt)
                 : "none"
             }
           ],
@@ -3220,7 +2911,7 @@ export class RuntimeViewFacade {
             { label: "Group", value: groupKey || "unknown" },
             { label: "Booklet", value: bookletKey || "unknown" },
             { label: "Actor", value: event.actorId ?? "system" },
-            { label: "Occurred", value: this.formatDateTime(event.occurredAt) },
+            { label: "Occurred", value: formatDateTime(event.occurredAt) },
             { label: "Summary", value: event.summary }
           ],
           selected: this.runtime.testRunId.trim() === event.subjectId,
@@ -3364,296 +3055,7 @@ export class RuntimeViewFacade {
   }
 
   get runtimeActionItems(): RecordCollectionItem[] {
-    const runtimeState = parseJsonDocument<ParticipantRuntimeStateResponse>(
-      this.runtime.runtimeStateView
-    )?.runtimeState;
-    const currentRunState = parseJsonDocument<ParticipantCurrentRunStateResponse>(
-      this.runtime.currentRunStateView
-    )?.currentRunState;
-    const openRuns = parseJsonDocument<MonitorOpenRunsResponse>(
-      this.runtime.openRunsView
-    )?.items ?? [];
-    const items: RecordCollectionItem[] = [];
-    const preparedLoginKey = this.runtime.loginKey.trim();
-    const preparedGroupKey = this.runtime.groupKey.trim();
-    const preparedBookletKey = this.runtime.bookletKey.trim();
-
-    if (
-      preparedLoginKey &&
-      !this.runtime.participantSessionId.trim() &&
-      !runtimeState &&
-      !currentRunState
-    ) {
-      items.push({
-        headline: "Start prepared participant",
-        subline: preparedLoginKey,
-        badges: [
-          preparedGroupKey || "default group",
-          preparedBookletKey || "default booklet"
-        ],
-        rows: [
-          {
-            label: "Login",
-            value: preparedLoginKey
-          },
-          {
-            label: "Group",
-            value: preparedGroupKey || `group:${preparedLoginKey}`
-          },
-          {
-            label: "Booklet",
-            value: preparedBookletKey || "active release default"
-          },
-          {
-            label: "Expected Result",
-            value: "Create a participant session and start the first run"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { runtimeCommand: "participantLaunch" }
-      });
-    }
-
-    if (runtimeState && runtimeState.availableAction !== "none") {
-      const headline =
-        runtimeState.availableAction === "launch"
-          ? "Start first run for this session"
-          : "Resume the participant session";
-      items.push({
-        headline,
-        subline: runtimeState.participantSession.loginKey,
-        badges: [runtimeState.runtimeStatus, runtimeState.availableAction],
-        rows: [
-          {
-            label: "Session",
-            value: runtimeState.participantSession.participantSessionId
-          },
-          {
-            label: "Latest Run",
-            value: runtimeState.latestTestRun?.testRunId ?? "none yet"
-          },
-          {
-            label: "Expected Result",
-            value:
-              runtimeState.availableAction === "launch"
-                ? "Create a running test run"
-                : "Return the latest run to running"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { runtimeCommand: "resumeSession" }
-      });
-    }
-
-    if (currentRunState) {
-      const currentUnitLabel =
-        currentRunState.currentUnit.displayLabel ??
-        currentRunState.currentUnit.unitKey ??
-        "none";
-      if (currentRunState.availableActions.includes("resume")) {
-        items.push({
-          headline: "Resume paused run",
-          subline: currentRunState.testRun.testRunId,
-          badges: [currentRunState.testRun.status, "resume"],
-          rows: [
-            {
-              label: "Current Unit",
-              value: currentUnitLabel
-            },
-            {
-              label: "Booklet",
-              value: currentRunState.booklet.displayLabel
-            },
-            {
-              label: "Expected Result",
-              value: "Run status becomes running"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: { runtimeCommand: "resumeRun" }
-        });
-      }
-
-      if (currentRunState.testRun.status === "paused") {
-        items.push({
-          headline: "Monitor resume selected run",
-          subline: currentRunState.testRun.testRunId,
-          badges: [currentRunState.testRun.status, "monitor", "resume"],
-          rows: [
-            {
-              label: "Current Unit",
-              value: currentUnitLabel
-            },
-            {
-              label: "Booklet",
-              value: currentRunState.booklet.displayLabel
-            },
-            {
-              label: "Expected Result",
-              value: "Operator command records activity and returns the run to running"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: { runtimeCommand: "monitorResume" }
-        });
-      }
-
-      if (currentRunState.availableActions.includes("save_progress")) {
-        const isPaused = currentRunState.testRun.status === "paused";
-        items.push({
-          headline: isPaused ? "Save current unit as running" : "Pause at current unit",
-          subline: currentRunState.currentUnit.unitKey ?? currentUnitLabel,
-          badges: [currentRunState.testRun.status, "save_progress"],
-          rows: [
-            {
-              label: "Run",
-              value: currentRunState.testRun.testRunId
-            },
-            {
-              label: "Current Unit",
-              value: currentUnitLabel
-            },
-            {
-              label: "Expected Result",
-              value: isPaused ? "Run status becomes running" : "Run status becomes paused"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: {
-            runtimeCommand: isPaused ? "saveRunning" : "savePaused"
-          }
-        });
-      }
-
-      if (currentRunState.testRun.status === "running") {
-        items.push({
-          headline: "Monitor pause selected run",
-          subline: currentRunState.testRun.testRunId,
-          badges: [currentRunState.testRun.status, "monitor", "pause"],
-          rows: [
-            {
-              label: "Current Unit",
-              value: currentUnitLabel
-            },
-            {
-              label: "Booklet",
-              value: currentRunState.booklet.displayLabel
-            },
-            {
-              label: "Expected Result",
-              value: "Operator command records activity and moves the run to paused"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: { runtimeCommand: "monitorPause" }
-        });
-      }
-
-      if (currentRunState.availableActions.includes("complete")) {
-        items.push({
-          headline: "Complete current run",
-          subline: currentRunState.testRun.testRunId,
-          badges: [currentRunState.testRun.status, "complete"],
-          rows: [
-            {
-              label: "Session",
-              value: currentRunState.participantSession.participantSessionId
-            },
-            {
-              label: "Current Unit",
-              value: currentUnitLabel
-            },
-            {
-              label: "Expected Result",
-              value: "Close the participant session and clear activation blockers"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: { runtimeCommand: "completeRun" }
-        });
-      }
-
-      if (["paused", "running"].includes(currentRunState.testRun.status)) {
-        items.push({
-          headline: "Monitor complete selected run",
-          subline: currentRunState.testRun.testRunId,
-          badges: [currentRunState.testRun.status, "monitor", "complete"],
-          rows: [
-            {
-              label: "Session",
-              value: currentRunState.participantSession.participantSessionId
-            },
-            {
-              label: "Current Unit",
-              value: currentUnitLabel
-            },
-            {
-              label: "Expected Result",
-              value: "Operator command closes the session and clears the monitor blocker"
-            }
-          ],
-          actionLabel: "Apply Suggestion",
-          actionPayload: { runtimeCommand: "monitorComplete" }
-        });
-      }
-    }
-
-    if (openRuns.length > 0) {
-      items.push({
-        headline: "Review activation blockers",
-        subline: `${openRuns.length} open run${openRuns.length === 1 ? "" : "s"}`,
-        badges: ["monitor", "activation guard"],
-        rows: [
-          {
-            label: "Newest Run",
-            value: openRuns[0]?.testRunId ?? "unknown"
-          },
-          {
-            label: "Session",
-            value: openRuns[0]?.participantSessionId ?? "unknown"
-          },
-          {
-            label: "Participant",
-            value:
-              openRuns[0]?.participantRosterEntry?.displayName ??
-              openRuns[0]?.loginKey ??
-              "unknown"
-          },
-          {
-            label: "Expected Result",
-            value: "Refresh monitor and current runtime context"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { runtimeCommand: "refreshRuntimeReads" }
-      });
-    }
-
-    if (items.length === 0) {
-      items.push({
-        headline: "Refresh runtime context",
-        subline: this.runtime.participantSessionId.trim() || "no session selected",
-        badges: ["read model"],
-        rows: [
-          {
-            label: "Session",
-            value: this.runtime.participantSessionId.trim() || "select or sign in first"
-          },
-          {
-            label: "Run",
-            value: this.runtime.testRunId.trim() || "none selected"
-          },
-          {
-            label: "Expected Result",
-            value: "Reload session, current run, and monitor state"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { runtimeCommand: "refreshRuntimeReads" }
-      });
-    }
-
-    return items;
+    return actions.runtimeActionItems(this.runtime);
   }
 
   init(): void {
@@ -5284,7 +4686,7 @@ export class RuntimeViewFacade {
         rows: [
           {
             label: "Response",
-            value: this.formatResponsePreview(response)
+            value: runtimeReview.formatResponsePreview(response)
           },
           {
             label: "Length",
@@ -5743,19 +5145,4 @@ export class RuntimeViewFacade {
     return String(rounded);
   }
 
-  private formatResponsePreview(value: string): string {
-    const normalized = value.trim();
-    if (!normalized) {
-      return "empty";
-    }
-    return normalized.length > 96 ? `${normalized.slice(0, 93)}...` : normalized;
-  }
-
-  private formatDateTime(value: string): string {
-    try {
-      return new Date(value).toLocaleString();
-    } catch {
-      return value;
-    }
-  }
 }

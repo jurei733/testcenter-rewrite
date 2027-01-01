@@ -13,6 +13,14 @@ const links = moduleUrl(compile(source("participant-session-links")));
 const responses = moduleUrl(compile(source("study-monitor-responses"))
   .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers)));
 
+const dates = moduleUrl(compile(source("study-date")));
+const limit = moduleUrl(compile(source("study-monitor-limit")));
+const participants = moduleUrl(compile(source("study-monitor-participant"))
+  .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers))
+  .replace('"./study-monitor-responses"', JSON.stringify(responses))
+  .replace('"./study-date"', JSON.stringify(dates))
+  .replace('"./study-monitor-limit"', JSON.stringify(limit)));
+
 // Execute the real getters and their real helpers. Only unrelated Angular
 // injection/field initialization is excluded; no card/link algorithm is copied.
 async function loadFacade(file, name) {
@@ -24,6 +32,8 @@ async function loadFacade(file, name) {
     (ts.isPropertyDeclaration(node) && node.initializer && ts.isArrowFunction(node.initializer))
   ).map(node => node.getText(ast)).join("\n");
   return (await import(moduleUrl(compile(`
+    import { formatStudyDate } from ${JSON.stringify(dates)};
+    import * as monitorParticipant from ${JSON.stringify(participants)};
     import { parseJsonDocument, readStringValue, readNumberValue, readUnknownValue } from ${JSON.stringify(readers)};
     import { participantSessionLinkRows as buildParticipantSessionLinkRows,
       buildParticipantEntryUrl as buildParticipantEntryLinkUrl } from ${JSON.stringify(links)};
