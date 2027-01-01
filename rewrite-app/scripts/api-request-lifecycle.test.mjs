@@ -13,7 +13,7 @@ const load = async source => {
   return import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 };
 const { createRequestLifecycle } = await load(readFileSync(new URL("../apps/api/src/request-lifecycle.ts", import.meta.url), "utf8"));
-const apiSource = readFileSync(new URL("../apps/api/src/index.ts", import.meta.url), "utf8");
+const apiSource = readFileSync(new URL("../apps/api/src/api-runtime.ts", import.meta.url), "utf8");
 const ast = ts.createSourceFile("index.ts", apiSource, ts.ScriptTarget.ES2022, true);
 const shutdowns = [];
 const visit = node => {

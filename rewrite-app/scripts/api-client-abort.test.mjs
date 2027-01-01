@@ -1,23 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import ts from "typescript";
+import { ClientRequestAbortedError, readRequestChunks } from "../apps/api/dist/apps/api/src/http/request-body.js";
 import { createServerRequestFailureGate } from "./server-request-failure-gate.mjs";
 
 const api = new URL("../apps/api/dist/apps/api/src/index.js", import.meta.url).href;
-const source = readFileSync(new URL("../apps/api/src/index.ts", import.meta.url), "utf8");
-const ast = ts.createSourceFile("api.ts", source, ts.ScriptTarget.Latest, true);
-const errorClass = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "ClientRequestAbortedError");
-const chunks = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(declaration => declaration.name.getText(ast) === "readRequestChunks"));
-assert.ok(errorClass && chunks, "Execute the production upload boundary, not a copied classifier");
-const compiled = ts.transpileModule(`${errorClass.getText(ast)}\n${chunks.getText(ast)}\nexport { ClientRequestAbortedError, readRequestChunks };`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-}).outputText;
-const { ClientRequestAbortedError, readRequestChunks } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
 const poll = async (predicate, message) => {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) { if (await predicate()) return; await delay(10); }
