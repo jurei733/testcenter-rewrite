@@ -6,7 +6,7 @@ import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
 import {driverDigest, identity, withLab} from './lab.mjs';
 import {catalog, openWorkspace, retire, samples, upload, verifyBooklets, verifyFiles, verifySaved} from './fixture.mjs';
-import {browserMonitor, exportReport, measure, monitorSession, sessions} from './scenarios.mjs';
+import {browserMonitor, compareMonitorRows, exportReport, measure, monitorSession, sessions} from './scenarios.mjs';
 import {versionedExport} from './versioned-export.mjs';
 import {order, summarize} from './analysis.mjs';
 
@@ -58,12 +58,12 @@ for (const size of sizes) {
         const sides = [], sequence = order(index);
         const data = prepare();
         for (const side of sequence) sides[side] = await operation(apis[side], data, index);
-        for (const field of ['digest', 'answers', 'count']) assert.deepEqual(sides[1][field], sides[0][field], key + ' ' + field);
         if (name === 'monitor') {
-          const [left, right] = sides.map(side => side.snapshot);
-          for (const [actor, row] of left) assert.deepEqual(right.get(actor), row, 'Monitor mismatch for ' + actor);
+          await compareMonitorRows(sides[0].snapshot, sides[1].snapshot,
+            data => save(`monitor-${size}-pair-${index}`, data));
           for (const side of sides) delete side.snapshot;
         }
+        for (const field of ['digest', 'answers', 'count']) assert.deepEqual(sides[1][field], sides[0][field], key + ' ' + field);
         const row = {key, index, sequence, sides};
         records.push(row);
         await appendFile(join(output, 'pairs.jsonl'), JSON.stringify(row) + '\n');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {order, summarize} from './performance/analysis.mjs';
 import {checkVersionedCsv, sessionOwners, versionedHeader} from './performance/versioned-export.mjs';
-import {monitorSnapshot} from './performance/scenarios.mjs';
+import {compareMonitorRows, monitorSnapshot} from './performance/scenarios.mjs';
 import {verifyTargets, group, login, bookletName} from './performance/fixture.mjs';
 
 const records = (count, latency) => Array.from({length: count + 2}, (_, n) => {
@@ -64,6 +64,8 @@ test('versioned CSV enforces local order, independent random IDs and complete un
   const other = Buffer.from([versionedHeader, b, row('c', expected.get('100'))].join('\n'));
   assert.equal(csv(a, b), checkVersionedCsv(other, 'ws', expected, owners('c', 'b')));
   assert.throws(() => csv(row('a', 'B'), row('b', expected.get('100'))), /Wrong answer/);
+  assert.throws(() => csv(a, b.replace('text', 'other-field')));
+  assert.throws(() => csv(a, b.replace('VALUE_CHANGED', 'NOT_REACHED')));
   assert.throws(() => csv(a, b.replace('run-b', 'run-a')), /Wrong session/);
   assert.throws(() => csv(a, a), /session order/);
   assert.throws(() => csv(a), /Missing response/);
@@ -110,6 +112,27 @@ test('monitor rows compare by participant, booklet and state, ignoring only loca
   assert.deepEqual(before, monitorSnapshot([b, {...a, testId: 3, personId: 4, timestamp: 2}]));
   assert.throws(() => monitorSnapshot([a, {...b, code: '100'}]), /Duplicate/);
   assert.notDeepEqual(before, monitorSnapshot([a, {...b, unitName: 'second'}]));
+});
+
+test('monitor evidence preserves normalized rows and every changed field even on failure', async () => {
+  const a = {timestamp: 1, loginName: 'a', testId: 1, personId: 1, code: '100', bookletName, unitName: 'first'};
+  const b = {...a, code: '101', personId: 2, testId: 2};
+  const before = monitorSnapshot([b, a]);
+  let saved;
+  const compare = rows => compareMonitorRows(before, monitorSnapshot(rows), async report => {
+    saved = JSON.parse(JSON.stringify(report));
+  });
+  await compare([a, {...b, testId: 3, personId: 4, timestamp: 2}]);
+  assert.deepEqual(saved.differences, []);
+  assert.deepEqual(saved.rows.map(row => row.code), ['100', '101']);
+  for (const key of ['timestamp', 'testId', 'personId']) assert.ok(!Object.hasOwn(saved.rows[0], key));
+  await assert.rejects(compare([{...a, unitName: 'second', status: 'running'}]), /Monitor participant/);
+  assert.deepEqual(saved.differences.map(row => row.field), ['unitName', 'status', 'row']);
+  assert.equal(saved.differences[0].reference, 'first');
+  assert.equal(saved.differences[0].candidate, 'second');
+  assert.equal(saved.differences[2].reference.code, '101');
+  await assert.rejects(compare([a, b, {...b, code: '102', personId: 3, testId: 3}]), /Monitor participant/);
+  assert.equal(saved.differences[0].candidate.code, '102');
 });
 
 test('paired writes require SQL observations and the slowest of both sessions', () => {

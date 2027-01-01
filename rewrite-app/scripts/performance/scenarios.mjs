@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {isDeepStrictEqual} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {bookletName, group, login, participant, request, verifyTargets} from './fixture.mjs';
 import {sha256} from '../iqb-sample-files.mjs';
@@ -256,6 +257,28 @@ export function monitorSnapshot(rows) {
     snapshot.set(key, row);
   }
   return snapshot;
+}
+
+// The local identity checks in monitorSnapshot guarantee one row per key.
+// Store the sorted reference once per pair and every difference before failing.
+export async function compareMonitorRows(reference, candidate, save) {
+  const rows = [], differences = [];
+  for (const key of [...new Set([...reference.keys(), ...candidate.keys()])].sort()) {
+    const before = reference.get(key), after = candidate.get(key);
+    if (before) rows.push(before);
+    if (!before || !after) {
+      differences.push({key, field: 'row', reference: before ?? null, candidate: after ?? null});
+      continue;
+    }
+    const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const field of fields) {
+      if (!isDeepStrictEqual(before[field], after[field])) {
+        differences.push({key, field, reference: before[field], candidate: after[field]});
+      }
+    }
+  }
+  await save({rows, differences});
+  assert.deepEqual(differences, [], 'Monitor participant or state mismatch');
 }
 
 export async function monitorSession(api) {
