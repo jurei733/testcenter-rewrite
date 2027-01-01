@@ -174,19 +174,22 @@ export const readJsonBody = async <T>(
   return (decode ? decode(bytes) : JSON.parse(bytes.toString("utf8"))) as T;
 };
 
-// A tab can close after its last position arrived, while the server is still
+// A tab can close after a position or player state arrived while the server is still
 // checking the person. Consume only bounded native packets in parallel. No
 // parsing, error response or write may precede the normal access checks.
 export function nativeTestBodyReader(
   request: IncomingMessage, pathname: string, limits: { maxJsonBodyBytes: number; maxParticipantProgressJsonBodyBytes: number }
 ) {
-  const size = Number(request.headers["content-length"]);
-  if (request.method === "PATCH" && /^\/test\/\d+\/state$/.test(pathname) &&
-      request.headers.authtoken && request.headers["x-native-delivery-id"] && request.headers["x-native-state-base"] &&
-      size > 0 && size <= Math.min(8192, limits.maxJsonBodyBytes)) {
-    const packet = readRequestBuffer(request, size);
-    void packet.catch(() => {}); // Authorization can reject the request without ever asking for the packet.
-    return async () => JSON.parse((await packet).toString("utf8")) as unknown;
+  if (request.method === "PATCH" && request.headers.authtoken && request.headers["x-native-delivery-id"]) {
+    const size = Number(request.headers["content-length"]);
+    const unitState = /^\/test\/\d+\/unit\/[^/]+\/state$/.test(pathname);
+    const testState = request.headers["x-native-state-base"] && /^\/test\/\d+\/state$/.test(pathname);
+    const limit = unitState ? limits.maxParticipantProgressJsonBodyBytes : limits.maxJsonBodyBytes;
+    if ((unitState || testState) && size > 0 && size <= Math.min(8192, limit)) {
+      const packet = readRequestBuffer(request, size);
+      void packet.catch(() => {}); // Access may be denied without reading the packet.
+      return async () => JSON.parse((await packet).toString("utf8")) as unknown;
+    }
   }
   return (allowEmpty = false, decode?: (payload: Uint8Array) => unknown, purpose?: "unit-progress") =>
     readJsonBody<unknown>(request, purpose === "unit-progress" ? limits.maxParticipantProgressJsonBodyBytes :

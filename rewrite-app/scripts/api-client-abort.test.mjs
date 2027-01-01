@@ -189,7 +189,7 @@ test('small native state packets are consumed once during access checks and pars
 });
 
 test('early reads respect the configured limit, route, native headers and maximum retained size', async () => {
-  for (const options of [{path: '/test/1/unit/A/state'}, {headers: {authtoken: undefined}},
+  for (const options of [{path: '/test/1/unit/A/log'}, {path: '/test/1/unit/A/response'}, {headers: {authtoken: undefined}},
     {headers: {'content-length': undefined}}, {headers: {'content-length': '8193'}},
     {headers: {'x-native-delivery-id': undefined}}, {headers: {'x-native-state-base': undefined}}]) {
     const packet = positionPacket('[]', options);
@@ -200,4 +200,45 @@ test('early reads respect the configured limit, route, native headers and maximu
   const large = positionPacket('[]', {limits: {...limits, maxJsonBodyBytes: 1}});
   await assert.rejects(large.read(), RequestBodyTooLargeError);
   assert.equal(large.consumed(), 0);
+});
+
+test('a complete native Unit state survives a disconnect while the owner check is pending', async () => {
+  const path = '/test/1/unit/UNIT.SAMPLE-2/state';
+  const state = {originalUnitId: 'UNIT.SAMPLE-2', newState: [{key: 'PLAYER', content: 'RUNNING', timeStamp: 42}]};
+  const body = JSON.stringify(state);
+  let incoming, read, closed = false;
+  const server = createServer((req, res) => {
+    incoming = req;
+    req.on('error', () => {});
+    res.once('close', () => { closed = true; });
+    read = nativeTestBodyReader(req, path, limits);
+  });
+  let client;
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    client = request({hostname: '127.0.0.1', port: server.address().port, path, method: 'PATCH',
+      headers: {authtoken: 'participant', 'x-native-delivery-id': 'id', 'content-length': Buffer.byteLength(body)}});
+    client.on('error', () => {});
+    client.end(body);
+    await poll(() => incoming?.complete, 'Missing Unit state');
+    client.destroy();
+    await poll(() => closed, 'The client did not disconnect');
+    assert.deepEqual(await read(true, undefined, 'unit-progress'), state);
+  } finally {
+    client?.destroy();
+    server.close();
+  }
+});
+
+test('native Unit states respect the progress limit and require a delivery identity', async () => {
+  const path = '/test/1/unit/A/state';
+  const headers = {'x-native-state-base': undefined};
+  const small = positionPacket('[]', {path, headers, limits: {...limits, maxJsonBodyBytes: 1}});
+  const large = positionPacket('[]', {path, headers, limits: {...limits, maxParticipantProgressJsonBodyBytes: 1}});
+  const ordinary = positionPacket('[]', {path, headers: {...headers, 'x-native-delivery-id': undefined}});
+  await delay(0);
+  assert.deepEqual([small.consumed(), large.consumed(), ordinary.consumed()], [1, 0, 0]);
+  assert.deepEqual(await small.read(true, undefined, 'unit-progress'), []);
+  await assert.rejects(large.read(true, undefined, 'unit-progress'), RequestBodyTooLargeError);
+  assert.deepEqual(await ordinary.read(true, undefined, 'unit-progress'), []);
 });
