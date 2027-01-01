@@ -44,6 +44,8 @@ async function prepare(api) {
     await request(api, 'GET', unit, token);
     await request(api, 'PATCH', test + '/state', token, [
       {key: 'CURRENT_UNIT_ID', content: name, timeStamp: 1800000000000}]);
+    await request(api, 'PATCH', unit + '/state', token, {originalUnitId: name,
+      newState: [{key: 'PLAYER', content: 'RUNNING', timeStamp: 1800000000001}]});
     people.push({code, token, unit});
   }
   await api.reclaim();
