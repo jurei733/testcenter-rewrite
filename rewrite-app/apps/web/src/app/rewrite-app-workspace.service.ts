@@ -40,7 +40,7 @@ import {
 } from "./rewrite-app-shell.workspace-actions";
 
 import { normalizeStudyMonitorMatrixVisibleLimit } from "./study-monitor-limit";
-export { normalizeStudyMonitorMatrixVisibleLimit } from "./study-monitor-limit";
+export { normalizeStudyMonitorMatrixVisibleLimit };
 
 @Injectable({ providedIn: "root" })
 export class RewriteAppWorkspaceService {

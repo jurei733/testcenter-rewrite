@@ -99,4 +99,3 @@ await withLab(roots, async (apis, database) => {
 assert.equal(await driverDigest(), inputs.driver);
 assert.deepEqual(await builds(), inputs.builds);
 await save('summary', summarize(records, {[key]: count}));
-

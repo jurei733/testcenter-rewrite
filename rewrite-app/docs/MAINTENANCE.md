@@ -4,7 +4,9 @@ Paths below start in `rewrite-app/`. Use the existing public entry points so tha
 
 ## Trace a request
 
-Start with the HTTP method and the path in `packages/contracts/src/api-routes.ts`. Look up the route constant in `apps/api/src/http/`. The order of the calls in `apps/api/src/index.ts` determines which handler gets the first chance to reply.
+Start with the HTTP method and the path in `packages/contracts/src/api-routes.ts`. Look up the route constant in `apps/api/src/http/`. `apps/api/src/index.ts` owns the server lifecycle and the request outcome. `apps/api/src/http/dispatch.ts` orders the handlers and access checks. `http/original-routes.ts` adapts the IQB routes. `http/operator-routes.ts` and `http/participant-routes.ts` group the remaining application routes. Keep route-specific decisions in the owning handler. `http/request-body.ts` enforces byte limits, `http/request-failure.ts` maps errors, and `http/route-access.ts` enforces the shared access rules.
+
+Startup settings and service construction live in `apps/api/src/api-runtime.ts`. Keep private settings out of public diagnostics. Storage setup and shutdown belong in `runtime-storage.ts`, request counts and timing in `runtime-metrics.ts`.
 
 For example, `handleApplicationSettingsHttp` in `http/application-settings.ts` handles the settings read. It returns `true` after sending the response and `false` to let another handler match. Keep authentication, decoding, validation and the first visible error in their current order. When adding a parameterized route, check `http/route-patterns.ts` and `http/route-metrics.ts` so that a session ID or token never becomes a metric label.
 
@@ -26,6 +28,12 @@ Follow the service through `createFirstSliceServices` in `packages/application/s
 | Unit navigation, pause and pending saves | `apps/web/src/app/native-participant/test-controller/util/` under `unit-navigation.util.ts`, `timer-entry.util.ts` and `buffer-receipts.util.ts` | Keep subscriptions, request ordering and the active player in `services/test-controller.service.ts`. A closed buffer and a completed save are different events |
 | Response part conflicts | `packages/contracts/src/participant-response-field-timestamps.ts` | Compare `packages/application/src/original-unit-record.ts` and `apps/web/src/app/native-participant/native-unit-restore.ts`. `keepStoredAnswerPart` retains a tie. `acceptUnitStateField` compares state fields against zero if missing. The server alone persists initial clocks |
 
+## Trace an answer
+
+Use `packages/application/src/reporting/unit-response.ts` for the native response parts, response type, state presence and legacy conversion. Both the participant read and reports use these projections. Never infer ownership from a response value. The native store records individual clocks and delivery receipts. The legacy format carries a serialized player response with a record timestamp. Keep those write paths distinct. When adding a field, cover the live read, state-only row, legacy value, both result exports and a new login. A missing history is different from an explicitly empty state.
+
+The controller reports a changed unit via the existing journal before mounting the next player. An ordinary state change still uses the buffer. For a small, length-delimited native position packet, `nativeTestBodyReader` retains the incoming bytes during authorization. The route still authorizes the participant before parsing the packet, and the service verifies the owner before changing state. Test an immediate close separately from a navigation with a confirmed receipt. Closing before any bytes arrive cannot guarantee persistence.
+
 ## Trace a visible action
 
 Start at `apps/web/src/app/app.routes.ts`, including lazy routes and bookmark guards.
@@ -37,6 +45,8 @@ Check the web build statistics and the actual browser route before retiring olde
 Build with `npm run build:core` and `npm run build:web -- --stats-json`. Set `UI_SMOKE_ARTIFACT_DIR` to a fresh directory, then run `node scripts/inspect-former-views.mjs`. The anonymous browser test follows four former paths, their destinations and direct or bookmarked sign-in. It checks the visible form, final URL and V8 coverage of the downloaded scripts against the matching build. Module membership in an executed chunk is not proof every class ran.
 
 Participant entry keeps the controller module and its synchronous dependencies together. They used to arrive through the error dialog. Deferring them until the first booklet click affects `startMs` and `loginMs`. Check each timing separately with the [paired browser run](PAIRED-PERFORMANCE.md). The route inspection checks that only participant sign-in loads this code. The run injector, host view and booklet routes stay lazy. Only an authorized start may create a Test and a player. The error dialog obtains the existing controller instance from the active run.
+
+For operations, start with `ops-diagnostics.ts` or `ops-access-matrix.ts`. The façade coordinates actions and exposes the current state. The view functions accept that state explicitly. For the older views, see `runtime-actions.ts`, `runtime-review.ts`, `content-actions.ts`, `workspace-actions.ts` and `study-monitor-participant.ts`. The player separates entry and unit navigation from the rest of the view.
 
 The four former `*-view.facade.ts` files for runtime, participant, workspace and content were absent from the production build at `02ee7222`. Keep them pending review. The participant facade still supports older component sources and save tests. The others have direct consumers in `monitor-goto-selection.test.mjs`, `custom-text-value-reference.test.mjs` or `operator-run-links.test.mjs`. Check each test for an equivalent live-path replacement and confirm external use before proposing removal. The service worker still processes participant save messages independently of route redirects. Keep the public bookmarks and the worker storage format stable.
 

@@ -199,3 +199,34 @@ await import("./ops-view-cases.mjs");
 await import("./content-view-cases.mjs");
 
 await import("./workspace-view-cases.mjs");
+
+test('operations show the selected build and sort request counts by frequency then name', async () => {
+  const view = await import(moduleUrl(compile(source('ops-diagnostics'))
+    .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers))
+    .replace('"./study-date"', JSON.stringify(dates))));
+  const ops = {
+    storageKind: 'sqlite', storageSchemaVersion: 12,
+    runtimeHealthView: JSON.stringify({health: {status: 'ok'}, readiness: {status: 'ready'},
+      manifest: {build: {commitSha: 'sample'}}}),
+    runtimeMetricsView: JSON.stringify({requestCountsByMethod: {PUT: 1, GET: 3, POST: 1}})
+  };
+  const [item] = view.readinessItems(ops);
+  assert.equal(item.headline, 'ready');
+  assert.equal(item.rows[0].value, 'sample');
+  assert.deepEqual(view.requestMethodItems(ops).map(row => row.headline), ['GET', 'POST', 'PUT']);
+});
+
+test('workspace matrix hides rows from the prior workspace or tenant', async () => {
+  const view = await import(moduleUrl(compile(source('ops-access-matrix'))
+    .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers))));
+  const ops = {adminUsersView: JSON.stringify({items: []})};
+  const workspace = {tenantKey: 'one', workspaceKey: 'reserved',
+    workspacesView: JSON.stringify({items: [{workspaceKey: 'reserved', displayName: 'Current'}]})};
+  const show = () => view.workspaceAdminAccessMatrixItems(ops, workspace, 'one', 'reserved', 'self');
+  assert.equal(show()[0].headline, 'Current');
+  workspace.workspaceKey = 'other';
+  assert.deepEqual(show(), []);
+  workspace.workspaceKey = 'reserved';
+  workspace.tenantKey = 'two';
+  assert.deepEqual(show(), []);
+});
