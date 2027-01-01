@@ -169,31 +169,29 @@ export const readJsonBody = async <T>(
   allowEmpty = false,
   decode?: (payload: Uint8Array) => unknown
 ): Promise<T> => {
-  const contentLengthHeader = request.headers["content-length"];
-  const contentLength =
-    typeof contentLengthHeader === "string" && /^\d+$/.test(contentLengthHeader)
-      ? Number.parseInt(contentLengthHeader, 10)
-      : null;
-  if (contentLength !== null && contentLength > maxJsonBodyBytes) {
-    throw new RequestBodyTooLargeError(maxJsonBodyBytes);
-  }
-
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-
-  for await (const chunk of readRequestChunks(request)) {
-    const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-    totalBytes += buffer.byteLength;
-    if (totalBytes > maxJsonBodyBytes) {
-      throw new RequestBodyTooLargeError(maxJsonBodyBytes);
-    }
-    chunks.push(buffer);
-  }
-
-  const bytes = Buffer.concat(chunks);
-  if (allowEmpty && bytes.length === 0) return undefined as T;
+  const bytes = await readRequestBuffer(request, maxJsonBodyBytes);
+  if (allowEmpty && !bytes.length) return undefined as T;
   return (decode ? decode(bytes) : JSON.parse(bytes.toString("utf8"))) as T;
 };
+
+// A tab can close after its last position arrived, while the server is still
+// checking the person. Consume only bounded native packets in parallel. No
+// parsing, error response or write may precede the normal access checks.
+export function nativeTestBodyReader(
+  request: IncomingMessage, pathname: string, limits: { maxJsonBodyBytes: number; maxParticipantProgressJsonBodyBytes: number }
+) {
+  const size = Number(request.headers["content-length"]);
+  if (request.method === "PATCH" && /^\/test\/\d+\/state$/.test(pathname) &&
+      request.headers.authtoken && request.headers["x-native-delivery-id"] && request.headers["x-native-state-base"] &&
+      size > 0 && size <= Math.min(8192, limits.maxJsonBodyBytes)) {
+    const packet = readRequestBuffer(request, size);
+    void packet.catch(() => {}); // Authorization can reject the request without ever asking for the packet.
+    return async () => JSON.parse((await packet).toString("utf8")) as unknown;
+  }
+  return (allowEmpty = false, decode?: (payload: Uint8Array) => unknown, purpose?: "unit-progress") =>
+    readJsonBody<unknown>(request, purpose === "unit-progress" ? limits.maxParticipantProgressJsonBodyBytes :
+      limits.maxJsonBodyBytes, allowEmpty, decode);
+}
 
 export const readOptionalJsonBody = async <T>(
   request: IncomingMessage,

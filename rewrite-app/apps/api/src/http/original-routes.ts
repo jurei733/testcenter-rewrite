@@ -23,6 +23,7 @@ import {
   ClientRequestAbortedError,
   InvalidMultipartBodyError,
   readRequestBuffer,
+  nativeTestBodyReader,
   readMultipartAttachmentUpload,
   readJsonBody
 } from "./request-body.js";
@@ -122,7 +123,8 @@ export async function handleOriginalRoutes(
   if (await handleOriginalTestHttp({request, pathname, services,subscribe,
     timeZone: runtime.config.participantAccessTimeZone,
     reason: text => {response.statusMessage=text;},
-    readBody: (allowEmpty = false, decode, purpose) => readJsonBody<unknown>(request, purpose === 'unit-progress' ? runtime.config.maxParticipantProgressJsonBodyBytes : runtime.config.maxJsonBodyBytes, allowEmpty, decode), header: (name, value) => response.setHeader(name, value),
+    readBody: nativeTestBodyReader(request, pathname, runtime.config),
+    header: (name, value) => response.setHeader(name, value),
     send: (status, value) => sendJson(response, status, value),
     raw: (status, text, contentType) => {response.writeHead(status, {...securityHeaders, "content-type": contentType}); endResponse(response,text);},
     // Only successfully capability-authorized native Resource bytes reach this
