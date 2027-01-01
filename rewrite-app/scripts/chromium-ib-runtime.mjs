@@ -70,7 +70,7 @@ export function ibPointerPoint(host, inner, target, viewport) {
   return { x, y };
 }
 
-export async function withChromiumIbRuntime(context, page, participantScope, verify, timeoutMs = 60_000, beforeRuntime) {
+export async function withChromiumIbRuntime(context, page, participantScope, verify, timeoutMs = 60_000) {
   assert.ok(participantScope, "A selected participant Session is required.");
   assert.ok(Number.isFinite(timeoutMs) && timeoutMs > 0, "A bounded runtime deadline is required.");
   const playerSelector = typeof participantScope === "string" ? "#participantVeronaPlayerFrame" : "iframe.unitHost";
@@ -151,12 +151,6 @@ export async function withChromiumIbRuntime(context, page, participantScope, ver
     while (Date.now() < deadline) {
       const frameTree = await readPlayerTree();
       outerExecution = [...executions.values()].find(item => item.auxData?.isDefault && item.auxData.frameId === frameTree.frame.id);
-      if (beforeRuntime && frameTree.frame.url === "about:srcdoc" && outerExecution?.uniqueId) {
-        const evaluatePlayer = expression => evaluateExecution(expression, outerExecution);
-        assert.equal(await evaluatePlayer("globalThis.origin"), "null");
-        await bounded(() => beforeRuntime(evaluatePlayer));
-        beforeRuntime = undefined;
-      }
       runtime = findAuthorizedIbRuntime(frameTree, page.url(), participantScope);
       if (runtime) {
         execution = [...executions.values()].find(item => item.auxData?.isDefault && item.auxData.frameId === runtime.id);

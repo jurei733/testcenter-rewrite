@@ -219,34 +219,35 @@ try {
   verifyPartTypes();
   mark('real-native-http-returns-persisted-variables-and-scores');
 
+  // Register before the srcdoc Player can announce Ready. Attaching via CDP
+  // after reload can miss Start, even when the real runtime is already visible.
   await page.addInitScript(() => {
     if (window !== window.top) return;
-    const gate = { ready: false, armed: false, scores: [] };
-    window.__ownedIbGate = gate;
-    const add = window.setTimeout.bind(window);
-    const cancel = window.clearTimeout.bind(window);
-    const pending = new Map();
+    window.__ownedIbScores = [];
     window.addEventListener('message', event => {
       const player = document.querySelector('iframe.unitHost');
       if (!player || event.source !== player.contentWindow || !event.isTrusted) return;
-      if (event.data?.type === 'vopReadyNotification') gate.ready = true;
-      if (event.data?.type === 'vopStateChangedNotification') {
-        const scores = event.data.unitState?.dataParts?.scores;
-        if (typeof scores === 'string') gate.scores.push(scores);
-      }
+      if (event.data?.type !== 'vopStateChangedNotification') return;
+      const scores = event.data.unitState?.dataParts?.scores;
+      if (typeof scores === 'string') window.__ownedIbScores.push(scores);
     }, { capture: true });
-    window.setTimeout = (callback, timeout, ...args) => {
-      if (!gate.ready || gate.armed || timeout !== 0 || typeof callback !== 'function') return add(callback, timeout, ...args);
-      const proceed = () => {
-        if (!gate.armed) { pending.set(first, add(proceed, 10)); return; }
-        pending.delete(first);
-        callback(...args);
-      };
-      const first = add(proceed, 0);
-      pending.set(first, first);
-      return first;
+    const observeStart = () => {
+      window.__ownedIbStart = [];
+      window.addEventListener('message', event => {
+        if (event.source === window.parent && event.data?.type === 'vopStartCommand') {
+          window.__ownedIbStart.push({ trusted: event.isTrusted, state: structuredClone(event.data.unitState) });
+        }
+      }, { capture: true });
+      document.currentScript.remove();
     };
-    window.clearTimeout = id => { cancel(pending.get(id) ?? id); pending.delete(id); };
+    const setAttribute = HTMLIFrameElement.prototype.setAttribute;
+    HTMLIFrameElement.prototype.setAttribute = function (key, value) {
+      if (key === 'srcdoc' && this.classList.contains('unitHost')) {
+        const listener = '<script>(' + observeStart.toString() + ')();</script>';
+        value = value.replace(/<head(?:\s[^>]*)?>/i, head => head + listener);
+      }
+      return setAttribute.call(this, key, value);
+    };
   });
   const reloadUnit = async () => {
     const beforeReload = await page.evaluate(() => performance.timeOrigin);
@@ -261,18 +262,6 @@ try {
     const reentered = await response.json();
     assert.equal(reentered.dataParts.variables, saved.dataParts.variables);
     return reentered;
-  };
-  const observeStart = async evaluatePlayer => {
-    await evaluatePlayer(`(() => {
-      window.__ownedIbStart = [];
-      window.addEventListener('message', event => {
-        if (event.source === window.parent && event.data?.type === 'vopStartCommand') {
-          window.__ownedIbStart.push({ trusted: event.isTrusted, state: structuredClone(event.data.unitState) });
-        }
-      }, { capture: true });
-      return true;
-    })()`);
-    await page.evaluate(() => { window.__ownedIbGate.armed = true; });
   };
   const verifyStart = async (runtime, reentered) => {
     await runtime.waitVisible('input[type=text]');
@@ -298,7 +287,7 @@ try {
     while (Date.now() < deadline) {
       const current = await readUnit();
       assert.equal(current.dataParts.variables, saved.dataParts.variables);
-      const reported = await page.evaluate(() => window.__ownedIbGate.scores);
+      const reported = await page.evaluate(() => window.__ownedIbScores);
       if (reported.includes(current.dataParts.scores)) {
         updated = current;
         break;
@@ -314,14 +303,14 @@ try {
     mark('ib-simple-visible-controls-and-player-score-reset-match-original');
     await page.screenshot({ path: join(artifacts, 'restored-player.png') });
     await resourceWitness(runtime, 'after-native-reload');
-  }, 25000, observeStart);
+  }, 25000);
   const after = await readUnit();
   assert.equal(after.dataParts.variables, saved.dataParts.variables);
   assert.equal(interactions(after), 0);
   assert.equal(after.unitResponseType, source.unitStateType);
   // A second page load must read the new score from storage and deliver it
   // to a new Player, even when the controls look identical to the first reload.
-  const reportedScores = await page.evaluate(() => window.__ownedIbGate.scores);
+  const reportedScores = await page.evaluate(() => window.__ownedIbScores);
   const secondRead = await reloadUnit();
   assert.ok(reportedScores.includes(secondRead.dataParts.scores), 'Expected the complete scores reported by the previous Player.');
   assert.equal(interactions(secondRead), 0);
@@ -332,7 +321,7 @@ try {
     receipt.controls.secondReload = await visibleControls(runtime);
     assert.deepEqual(receipt.controls.secondReload, blank);
     mark('ib-simple-second-reload-delivers-persisted-replacement-scores');
-  }, 25000, observeStart);
+  }, 25000);
   verifyPartTypes();
   assert.equal(operatorCredentialLeaks, 0);
   assert.deepEqual(receipt.browserErrors, []);
