@@ -2722,24 +2722,16 @@ test('adaptive variables accept equivalent IQB JSON formatting and escaped ident
   }
 });
 
-test('the existing Player ready barrier sends each changed position once with the captured state', async t => {
-  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']});
+test('navigation starts an ordered Test-state save before the next mount without flushing answers', () => {
   const {controller, calls, capturedTestStates, requests, finish} = nativeBuffers();
-  const ready = async () => {
-    const close = controller.closeAllBuffers('handleReadyNotification', 'closed');
-    t.mock.timers.tick(1);
-    await close;
-  };
   try {
     controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'A');
-    await ready();
+    assert.equal(calls.length, 0);
+    controller.bufferClosed$.next('departure');
     controller.addToTestStateBuffer('FOCUS', 'HAS');
     controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'B');
     controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'B');
-    assert.equal(calls.length, 1, 'position changes do not force an additional synchronous request');
-    await ready();
     controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'A');
-    await ready();
     assert.deepEqual(calls.map(([kind, patch]) => [kind, patch.state.map(row => row.content)]),
       [['testState', ['A']], ['testState', ['HAS', 'B']], ['testState', ['A']]]);
     assert.deepEqual(calls.flatMap(([, patch]) => patch.state), capturedTestStates.flat());
@@ -2748,4 +2740,24 @@ test('the existing Player ready barrier sends each changed position once with th
     requests.testState.complete();
     assert.equal(controller.pendingSaves.size, 0);
   } finally { finish(); }
+});
+
+test('navigation observes synchronous receipts without a timer while saved barriers keep their turn', async t => {
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']});
+  const f = nativeBuffers();
+  try {
+    const emitted = [];
+    const subscription = f.controller.bufferClosed$.subscribe(id => emitted.push(id.split(':')[0]));
+    const move = f.controller.closeAllBuffers('navigate');
+    assert.deepEqual(emitted, []);
+    assert.equal(await move, f.controller.navigation$.getValue());
+    assert.deepEqual(emitted, ['navigate']);
+    const save = f.controller.closeAllBuffers('terminate', 'saved');
+    await Promise.resolve();
+    assert.deepEqual(emitted, ['navigate']);
+    t.mock.timers.tick(1);
+    await save;
+    assert.deepEqual(emitted, ['navigate', 'terminate']);
+    subscription.unsubscribe();
+  } finally { f.finish(); }
 });
