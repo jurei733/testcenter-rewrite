@@ -6,7 +6,7 @@ import {NativeTestOpening} from './native-test-starter.service';
 import {NativeMonitorSessionService} from '../native-monitor/native-session.service';
 import {NativeHttpClient} from './native-http-client';
 import {NATIVE_RUN_CONTEXT,type NativeRunContext} from './native-run-context';
-import {NATIVE_RUN_TEST_ID,NATIVE_BACKEND_URL,NATIVE_FILE_SERVER_URL,NATIVE_BROADCASTER_URL,NATIVE_PRODUCTION,NATIVE_RENDER_NOTIFY,NATIVE_ERROR_RECEIVER} from './native-tokens';
+import {NATIVE_ERROR_DIALOG_CONTROLLER,NATIVE_RUN_TEST_ID,NATIVE_BACKEND_URL,NATIVE_FILE_SERVER_URL,NATIVE_BROADCASTER_URL,NATIVE_PRODUCTION,NATIVE_RENDER_NOTIFY,NATIVE_ERROR_RECEIVER} from './native-tokens';
 import {dispatchOwnedError,ownAsyncError} from '../owned-error-routing';
 import {AppError} from './app.interfaces';
 import {nativeOwnedRouter} from './native-owned-router';
@@ -33,6 +33,12 @@ import {AssetService} from './shared/services/asset.service';
 import {UserAgentService} from './shared/services/user-agent.service';
 import {NativeSharedBackendService} from './native-shared-backend.service';
 import {NativeOwnedDialog,NativeOwnedSnackBar} from './native-owned-overlays';
+
+// Bind the dialog to this run's controller, including its existing pending writes.
+export const nativeControllerProviders = [
+  TestControllerService,
+  {provide: NATIVE_ERROR_DIALOG_CONTROLLER, useExisting: TestControllerService}
+];
 
 export const validNativeTestId=(id:string)=>/^[1-9]\d*$/.test(id)&&BigInt(id)<=9223372036854775807n;
 @Injectable({providedIn:'root'})
@@ -79,7 +85,7 @@ export class NativeRunRuntime {
     }}},
     {provide:MAT_FORM_FIELD_DEFAULT_OPTIONS,useValue:{subscriptSizing:'dynamic'}},UnitActivateGuard,UnitDeactivateGuard,TestControllerErrorPausedActivateGuard,TestControllerDeactivateGuard,
     NativeHttpClient,NativeSharedBackendService,MainDataService,CustomtextService,MessageService,ToastService,HeaderService,ThemeService,AssetService,UserAgentService,
-    NativeOwnedDialog,NativeOwnedSnackBar,WidgetDeliveryService,TestControllerService,TestLoaderService,BackendService,CommandService,PageService,VeronaAPIService
+    NativeOwnedDialog,NativeOwnedSnackBar,WidgetDeliveryService,nativeControllerProviders,TestLoaderService,BackendService,CommandService,PageService,VeronaAPIService
    ],this.root,'native-run-'+testId);
    ctx.injector=env;http=ctx.injector.get(NativeHttpClient);
    actorScope.addEventListener('abort',retire,{once:true});

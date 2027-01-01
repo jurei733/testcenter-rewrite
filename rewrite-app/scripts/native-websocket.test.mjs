@@ -1,3 +1,4 @@
+import {loadWebModule} from './test-web-module.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createNativeWebsocketFixture} from './native-websocket-fixture.mjs';
 import test from 'node:test';
@@ -56,6 +57,100 @@ test('IQB monitor profiles and both snapshot transports agree on the configured 
       } finally { await new Promise(resolve => server.close(resolve)); }
     });
   }
+});
+
+test('IQB reads, negotiated identity, native recovery and current-page disconnects share one test', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'owned-iqb-contract-'));
+  const file = join(dir, 'study.sqlite');
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const {owner, monitor, id} = await createNativeWebsocketFixture(file);
+  const previous = process.env;
+  let server;
+  try {
+    process.env = {...previous, FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: file,
+      FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true',
+      FIRST_SLICE_ORIGINAL_UI_VERSION: '19.2', FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19'};
+    server = await createProductionApiServer();
+  } finally { process.env = previous; }
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const db = new DatabaseSync(file, {readOnly: true});
+  t.after(() => db.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const path = '/test/' + id, unit = path + '/unit/OWNED.WS.UNIT';
+  const web = new URL('../apps/web/src/app/', import.meta.url);
+  const {parseNativeTestStateBase} = await loadWebModule(web, 'native-participant/native-test-journal');
+  const {restoreNativeUnit} = await loadWebModule(web, 'native-participant/native-unit-restore');
+  async function send(url, {method = 'GET', token = owner.token, headers = {}, body, status = 200} = {}) {
+    const response = await fetch(base + url, {method, signal: AbortSignal.timeout(15000),
+      headers: {...token ? {AuthToken: token} : {}, ...body ? {'Content-Type': 'application/json'} : {}, ...headers},
+      body: body && JSON.stringify(body)});
+    const text = await response.text();
+    assert.equal(response.status, status, method + ' ' + url);
+    return {headers: response.headers, value: () => JSON.parse(text)};
+  }
+  const legacy = (await send('/session')).value();
+  assert.ok(!Object.hasOwn(legacy, 'loginMode'));
+  const modern = (await send('/session', {headers: {'X-Testcenter-Client-Version': '19.2+'}})).value();
+  assert.deepEqual(modern, {...legacy, loginMode: 'run-hot-return'});
+  assert.deepEqual((await send('/session')).value(), legacy);
+  const baseline = await send(path);
+  assert.equal(baseline.headers.get('X-Native-Connection-Page'), null);
+  assert.throws(() => parseNativeTestStateBase(baseline.headers.get('X-Native-State-Base')));
+  await send(unit);
+  const stamp = Date.now();
+  await send(path + '/state', {method: 'PATCH', body: [
+    {key: 'CONTROLLER', content: 'RUNNING', timeStamp: stamp},
+    {key: 'CONNECTION', content: 'POLLING', timeStamp: stamp}
+  ]});
+  await send(unit + '/state', {method: 'PATCH', body: {originalUnitId: 'OWNED.WS.UNIT',
+    newState: [{key: 'PLAYER', content: 'RUNNING', timeStamp: stamp}]}});
+  for (const [timeStamp, text] of [[stamp, 'kept'], [stamp, 'tie'], [stamp - 1, 'stale']]) {
+    await send(unit + '/response', {method: 'PUT', status: 201,
+      body: {timeStamp, dataParts: {text}, responseType: 'owned@1', originalUnitId: 'OWNED.WS.UNIT'}});
+  }
+  const plain = (await send(unit)).value();
+  assert.equal(plain.dataParts.text, 'kept');
+  assert.ok(!Object.hasOwn(plain, 'nativeClocks'));
+  assert.throws(() => restoreNativeUnit(plain, [], 'OWNED.WS.UNIT'), /clocks/);
+  const native = (await send(unit, {headers: {'X-Native-Unit-Protocol': '1'}})).value();
+  assert.equal(native.nativeClocks.partClocks.text, stamp);
+  assert.equal(native.nativeClocks.stateClocks.PLAYER, stamp);
+  assert.deepEqual(restoreNativeUnit(native, [], 'OWNED.WS.UNIT'), plain);
+
+  async function open() {
+    const {headers} = await send(path, {headers: {'X-Native-State-Protocol': '1', 'X-Native-Connection-Page': '1'}});
+    assert.equal(parseNativeTestStateBase(headers.get('X-Native-State-Base')).version, 1);
+    const page = headers.get('X-Native-Connection-Page');
+    assert.ok(page);
+    return page;
+  }
+  const old = await open(), current = await open();
+  assert.notEqual(current, old);
+  const pageHeader = page => ({'X-Native-Connection-Page': page});
+  const poll = page => send(path + '/commands', {headers: pageHeader(page)});
+  const status = async () => {
+    const sessions = (await send('/monitor/group/OWNED.WS/test-sessions', {token: monitor.token})).value();
+    return sessions.find(row => row.personLabel === 'ws-owner').testState.CONNECTION;
+  };
+  const events = () => db.prepare('SELECT log_content AS event FROM participant_test_logs ' +
+    'JOIN original_test_numbers USING(test_run_id) WHERE test_number = ? AND log_key = ? ORDER BY participant_test_logs.recorded_at')
+    .all(id, '"CONNECTION"').map(row => row.event);
+  await poll(current);
+  assert.equal(await status(), 'POLLING');
+  const before = events();
+  for (const [token, page, code] of [['', null, 401], [owner.token, null, 400], [owner.token, old, 200]]) {
+    await send(path + '/connection-lost', {method: 'POST', token, headers: page ? pageHeader(page) : {}, status: code});
+    assert.equal(await status(), 'POLLING');
+    assert.deepEqual(events(), before);
+  }
+  await send(path + '/connection-lost', {method: 'POST', headers: pageHeader(current)});
+  assert.equal(await status(), 'LOST');
+  assert.deepEqual(events(), [...before, 'LOST']);
+  await poll(await open());
+  assert.equal(await status(), 'POLLING');
+  assert.deepEqual(events(), [...before, 'LOST', 'POLLING']);
+  assert.equal((await send(unit)).value().dataParts.text, 'kept');
 });
 
 test('real native HTTP-issued WebSocket capabilities preserve ownership, int64 packets, revocation and shutdown',async t=>{

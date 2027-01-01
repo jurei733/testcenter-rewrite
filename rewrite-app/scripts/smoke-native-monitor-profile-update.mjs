@@ -91,6 +91,10 @@ async function observeProfile(page, base, password, variant, ids, output, {login
     assert.equal((await row.locator('td.user h1').innerText()).trim(), login(variant.keep));
     if (variant.group === 'show') assert.equal((await row.locator('td.group').innerText()).trim(), 'Raum 2');
     else assert.equal(await row.locator('td.group').count(), 0);
+    const resume = page.locator('[data-cy="GM_forward_button"]');
+    assert.equal(await resume.count(), 1);
+    assert.ok(await resume.isVisible(), 'Resume must remain visible in every profile');
+    if (variant.hide !== 'pause') assert.ok(await page.locator('[data-cy="GM_pause_button"]').isVisible());
     assert.equal(await page.locator('[data-cy="GM_pause_button"]').count(), Number(variant.hide !== 'pause'));
     assert.equal(await page.locator('[data-cy="GM_end_button"]').count(), Number(variant.hide !== 'finish'));
     await page.screenshot({path:join(output, variant.view + '-' + stage + '.png')});

@@ -1,3 +1,4 @@
+import { resolveWarningHour } from "@testcenter-rewrite-app/contracts/warning-hour";
 import type { ApplicationSettings } from "@testcenter-rewrite-app/domain";
 import { normalizeApplicationTheme } from "./application-theme.js";
 import { FirstSliceError } from "./first-slice-error.js";
@@ -25,7 +26,7 @@ function nativeWarningExpiration(
   if (day === "" || day === null) return null;
 
   let date = previousParts?.slice(0, 3);
-  const wallHour = hour === undefined ? previousParts?.[3] ?? 0 : Number(hour ?? "");
+  const wallHour = resolveWarningHour(hour, previousParts?.[3]);
   if (typeof day === "string") {
     const localDay = /^(\d{4}-\d{2}-\d{2})(T00:00:00)?$/u.exec(day);
     if (localDay) {

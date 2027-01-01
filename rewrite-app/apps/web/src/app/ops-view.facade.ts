@@ -1,3 +1,6 @@
+import { formatDateTime } from "./study-date";
+import * as diagnostics from "./ops-diagnostics";
+import * as access from "./ops-access-matrix";
 import {
   isAdminAccessWindowValid,
   isScopedAdminRoleInputComplete,
@@ -18,7 +21,6 @@ import type {
   ListAdminSessionsResponse,
   ListAdminAuditEventsResponse,
   ListAdminUsersResponse,
-  ListWorkspacesResponse,
   RevokeAdminSessionsResponse,
   GetRuntimeConfigResponse,
   GetRuntimeDiagnosticsResponse,
@@ -54,11 +56,7 @@ import { ApplicationSettingsService } from "./application-settings.service";
 import { ApplicationAssetAdminService } from "./application-asset-admin.service";
 import { generateAdminPassword } from "./generated-admin-password";
 import { ConfirmationDialogService } from "./confirmation-dialog.service";
-import {
-  parseJsonDocument,
-  readNumberValue,
-  readStringValue
-} from "./rewrite-app-shell.readers";
+import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers";
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { RewriteAppShellRequestService } from "./rewrite-app-shell-request.service";
 import { ProofOfWorkService } from "./proof-of-work.service";
@@ -70,54 +68,10 @@ import {
   type AdminUserRoleBatchResult,
   type AdminUserStatusBatchResult
 } from "./rewrite-app-ops.service";
+import { signInOriginalAdmin } from "./original-admin-sign-in";
 import { RewriteAppViewStateService } from "./rewrite-app-view-state.service";
 import { RewriteAppOperatorAccessService } from "./rewrite-app-operator-access.service";
 import { RewriteAppWorkspaceService } from "./rewrite-app-workspace.service";
-
-type RuntimeMetricsPayload = {
-  runtime: {
-    startedAt: string;
-    uptimeSeconds: number;
-    lifecycle: {
-      phase: "running" | "draining";
-      shutdownRequestedAt: string | null;
-    };
-    activeRequests: number;
-    totalRequests: number;
-    completedRequests: number;
-  };
-  memory: {
-    rssBytes: number;
-    heapTotalBytes: number;
-    heapUsedBytes: number;
-    externalBytes: number;
-    arrayBuffersBytes: number;
-  };
-  storage: {
-    kind: string;
-    schemaVersion: number | null;
-  };
-  requestCountsByMethod: Record<string, number>;
-  requestCountsByRoute: Record<string, number>;
-  responseCountsByStatusCode: Record<string, number>;
-  requestLatencyByRoute: Record<
-    string,
-    {
-      count: number;
-      totalMs: number;
-      maxMs: number;
-      bucketCounts: Record<string, number>;
-    }
-  >;
-  errorCounts: Record<string, number>;
-};
-
-type RuntimeHealthPayload = {
-  manifest?: {
-    capabilities?: string[];
-    routes?: Record<string, unknown>;
-  };
-};
 
 type AdminSessionViewPayload = Partial<
   BootstrapAdminUserResponse &
@@ -1152,20 +1106,14 @@ export class OpsViewFacade {
     });
   }
 
-  async signInFromOriginalInterface(): Promise<void> {
-    // The Source form can accept three spaces. Do not silently resolve that
-    // attempt as success: the same service/server validates the normalized
-    // credentials and returns the structured failure to its local renderer.
-    this.clearAdminBatches();
-    try {
-      // Keep structured credential failures available to the local renderer.
-      // After acknowledged authentication, an asset-read failure must not turn
-      // a valid session into a second login attempt or reset its permissions.
-      await this.opsService.signInAdmin();
-      await this.viewState.runActionAsync(() => this.loadApplicationAssetsIfAllowed());
-    } finally {
-      this.uiState.renderVersion.update(version => version + 1);
-    }
+  signInFromOriginalInterface(): Promise<void> {
+    return signInOriginalAdmin({
+      session: this.opsService,
+      actions: this.viewState,
+      clearBatches: () => this.clearAdminBatches(),
+      loadAllowedAssets: () => this.loadApplicationAssetsIfAllowed(),
+      refresh: () => this.uiState.renderVersion.update(version => version + 1)
+    });
   }
 
   refreshAdminSession(): void {
@@ -2300,13 +2248,13 @@ export class OpsViewFacade {
           {
             label: "Expires",
             value: adminSession?.expiresAt
-              ? this.formatDateTime(adminSession.expiresAt)
+              ? formatDateTime(adminSession.expiresAt)
               : "n/a"
           },
           {
             label: "Revoked",
             value: adminSession?.revokedAt
-              ? this.formatDateTime(adminSession.revokedAt)
+              ? formatDateTime(adminSession.revokedAt)
               : "no"
           }
         ]
@@ -2352,16 +2300,16 @@ export class OpsViewFacade {
           { label: "Admin User ID", value: item.adminUser.adminUserId },
           {
             label: "Created",
-            value: this.formatDateTime(item.adminSession.createdAt)
+            value: formatDateTime(item.adminSession.createdAt)
           },
           {
             label: "Expires",
-            value: this.formatDateTime(item.adminSession.expiresAt)
+            value: formatDateTime(item.adminSession.expiresAt)
           },
           {
             label: "Revoked",
             value: item.adminSession.revokedAt
-              ? this.formatDateTime(item.adminSession.revokedAt)
+              ? formatDateTime(item.adminSession.revokedAt)
               : "no"
           }
         ],
@@ -2449,11 +2397,11 @@ export class OpsViewFacade {
           { label: "Admin User ID", value: item.adminUser.adminUserId },
           {
             label: "Created",
-            value: this.formatDateTime(item.adminSession.createdAt)
+            value: formatDateTime(item.adminSession.createdAt)
           },
           {
             label: "Expires",
-            value: this.formatDateTime(item.adminSession.expiresAt)
+            value: formatDateTime(item.adminSession.expiresAt)
           }
         ],
         actionLabel: "Remove From Batch",
@@ -2515,7 +2463,7 @@ export class OpsViewFacade {
           },
           {
             label: "Created",
-            value: this.formatDateTime(item.adminUser.createdAt)
+            value: formatDateTime(item.adminUser.createdAt)
           },
           {
             label: "Password Handoff",
@@ -2526,13 +2474,13 @@ export class OpsViewFacade {
           {
             label: "Access Starts",
             value: item.adminUser.validFrom
-              ? this.formatDateTime(item.adminUser.validFrom)
+              ? formatDateTime(item.adminUser.validFrom)
               : "immediately"
           },
           {
             label: "Access Ends",
             value: item.adminUser.validTo
-              ? this.formatDateTime(item.adminUser.validTo)
+              ? formatDateTime(item.adminUser.validTo)
               : "no fixed end"
           },
           {
@@ -2544,7 +2492,7 @@ export class OpsViewFacade {
           {
             label: "First Sign-In",
             value: item.adminUser.firstSignedInAt
-              ? this.formatDateTime(item.adminUser.firstSignedInAt)
+              ? formatDateTime(item.adminUser.firstSignedInAt)
               : "not yet"
           },
           {
@@ -2766,313 +2714,22 @@ export class OpsViewFacade {
   }
 
   get workspaceAdminAccessMatrixItems(): RecordCollectionItem[] {
-    const adminUsers = parseJsonDocument<ListAdminUsersResponse>(
-      this.ops.adminUsersView
+    return access.workspaceAdminAccessMatrixItems(
+      this.ops,
+      this.workspace,
+      this.workspaceAdminMatrixTenantKey,
+      this.workspaceAdminMatrixWorkspaceKey,
+      this.currentAdminUserId
     );
-    const workspaces = parseJsonDocument<ListWorkspacesResponse>(
-      this.workspace.workspacesView
-    );
-    const tenantKey = this.workspaceAdminMatrixTenantKey;
-    const workspaceKey = this.workspaceAdminMatrixWorkspaceKey;
-    if (
-      tenantKey !== this.workspace.tenantKey.trim() ||
-      workspaceKey !== this.workspace.workspaceKey.trim()
-    ) {
-      return [];
-    }
-    const workspace = workspaces?.items.find(
-      candidate => candidate.workspaceKey === workspaceKey
-    );
-    if (!adminUsers || !workspace) {
-      return [];
-    }
-
-    const userItems: RecordCollectionItem[] = adminUsers.items.map(item => {
-      const platformAssignment = item.roleAssignments.find(
-        roleAssignment => roleAssignment.role === "platform_admin"
-      );
-      const tenantAssignment = item.roleAssignments.find(
-        roleAssignment =>
-          roleAssignment.role === "tenant_admin" &&
-          roleAssignment.tenantId === workspace.tenantId
-      );
-      const workspaceAssignment = item.roleAssignments.find(
-        roleAssignment =>
-          roleAssignment.role === "workspace_admin" &&
-          roleAssignment.workspaceId === workspace.workspaceId
-      );
-      const inheritedAssignment = platformAssignment ?? tenantAssignment;
-      const accessMode = inheritedAssignment
-        ? "read_write"
-        : workspaceAssignment?.accessMode ?? "none";
-      const inheritedLabel = platformAssignment
-        ? "platform admin"
-        : tenantAssignment
-          ? "tenant admin"
-          : "";
-      const isCurrentUser =
-        item.adminUser.adminUserId === this.currentAdminUserId;
-      const actions = inheritedAssignment
-        ? []
-        : workspaceAssignment
-          ? [
-              ...(isCurrentUser
-                ? []
-                : [
-                    {
-                      label: "Revoke Access",
-                      payload: {
-                        workspaceAdminAccessCommand: "revoke",
-                        adminUserId: item.adminUser.adminUserId,
-                        roleAssignmentId: workspaceAssignment.roleAssignmentId
-                      }
-                    }
-                  ])
-            ]
-          : [
-              {
-                label: "Grant Read Write",
-                payload: {
-                  workspaceAdminAccessCommand: "read_write",
-                  adminUserId: item.adminUser.adminUserId
-                }
-              }
-            ];
-      return {
-        headline: item.adminUser.username,
-        subline: item.adminUser.displayName,
-        badges: [
-          item.adminUser.status,
-          accessMode === "none" ? "no access" : accessMode,
-          ...(inheritedLabel ? [`inherited ${inheritedLabel}`] : []),
-          ...(isCurrentUser ? ["current session"] : [])
-        ],
-        rows: [
-          { label: "Admin User ID", value: item.adminUser.adminUserId },
-          {
-            label: "Effective Access",
-            value:
-              accessMode === "read_write"
-                ? "Read and write (RW)"
-                : accessMode === "read_only"
-                  ? "Read only (RO)"
-                  : "No workspace access"
-          },
-          {
-            label: "Access Source",
-            value: inheritedLabel || (workspaceAssignment ? "workspace role" : "none")
-          },
-          {
-            label: "Role Assignment ID",
-            value:
-              inheritedAssignment?.roleAssignmentId ??
-              workspaceAssignment?.roleAssignmentId ??
-              "none"
-          }
-        ],
-        ...(inheritedAssignment
-          ? {}
-          : {
-              actionLabel:
-                accessMode === "read_only"
-                  ? "Set Read Write"
-                  : accessMode === "read_write"
-                    ? "Set Read Only"
-                    : "Grant Read Only",
-              actionPayload: {
-                workspaceAdminAccessCommand:
-                  accessMode === "read_only" ? "read_write" : "read_only",
-                adminUserId: item.adminUser.adminUserId,
-                roleAssignmentId: workspaceAssignment?.roleAssignmentId ?? ""
-              },
-              actions
-            })
-      };
-    });
-
-    return [
-      {
-        headline: workspace.displayName,
-        subline: `${tenantKey} / ${workspaceKey}`,
-        badges: [workspace.status, `${userItems.length} account(s)`],
-        rows: [
-          { label: "Workspace ID", value: workspace.workspaceId },
-          { label: "Tenant ID", value: workspace.tenantId },
-          {
-            label: "Read Write",
-            value: String(
-              userItems.filter(item => item.badges.includes("read_write")).length
-            )
-          },
-          {
-            label: "Read Only",
-            value: String(
-              userItems.filter(item => item.badges.includes("read_only")).length
-            )
-          },
-          {
-            label: "No Access",
-            value: String(
-              userItems.filter(item => item.badges.includes("no access")).length
-            )
-          }
-        ]
-      },
-      ...userItems
-    ];
   }
 
   get adminWorkspaceAccessMatrixItems(): RecordCollectionItem[] {
-    const adminUsers = parseJsonDocument<ListAdminUsersResponse>(
-      this.ops.adminUsersView
+    return access.adminWorkspaceAccessMatrixItems(
+      this.ops,
+      this.workspace,
+      this.adminWorkspaceMatrixTenantKey,
+      this.adminWorkspaceMatrixUserId
     );
-    const workspaces = parseJsonDocument<ListWorkspacesResponse>(
-      this.workspace.workspacesView
-    );
-    const tenantKey = this.adminWorkspaceMatrixTenantKey;
-    const adminUserId = this.adminWorkspaceMatrixUserId;
-    if (
-      tenantKey !== this.workspace.tenantKey.trim() ||
-      adminUserId !== this.ops.adminRoleTargetUserId.trim()
-    ) {
-      return [];
-    }
-    const adminUser = adminUsers?.items.find(
-      item => item.adminUser.adminUserId === adminUserId
-    );
-    if (!adminUser || !workspaces) {
-      return [];
-    }
-
-    const workspaceItems: RecordCollectionItem[] = [...workspaces.items]
-      .sort((left, right) => left.displayName.localeCompare(right.displayName))
-      .map(workspace => {
-        const platformAssignment = adminUser.roleAssignments.find(
-          roleAssignment => roleAssignment.role === "platform_admin"
-        );
-        const tenantAssignment = adminUser.roleAssignments.find(
-          roleAssignment =>
-            roleAssignment.role === "tenant_admin" &&
-            roleAssignment.tenantId === workspace.tenantId
-        );
-        const workspaceAssignment = adminUser.roleAssignments.find(
-          roleAssignment =>
-            roleAssignment.role === "workspace_admin" &&
-            roleAssignment.workspaceId === workspace.workspaceId
-        );
-        const inheritedAssignment = platformAssignment ?? tenantAssignment;
-        const accessMode = inheritedAssignment
-          ? "read_write"
-          : workspaceAssignment?.accessMode ?? "none";
-        const inheritedLabel = platformAssignment
-          ? "platform admin"
-          : tenantAssignment
-            ? "tenant admin"
-            : "";
-        const actions = inheritedAssignment
-          ? []
-          : workspaceAssignment
-            ? [
-                {
-                  label: "Revoke Access",
-                  payload: {
-                    adminWorkspaceAccessCommand: "revoke",
-                    workspaceKey: workspace.workspaceKey,
-                    roleAssignmentId: workspaceAssignment.roleAssignmentId
-                  }
-                }
-              ]
-            : [
-                {
-                  label: "Grant Read Write",
-                  payload: {
-                    adminWorkspaceAccessCommand: "read_write",
-                    workspaceKey: workspace.workspaceKey
-                  }
-                }
-              ];
-        return {
-          headline: workspace.displayName,
-          subline: workspace.workspaceKey,
-          badges: [
-            workspace.status,
-            accessMode === "none" ? "no access" : accessMode,
-            ...(inheritedLabel ? [`inherited ${inheritedLabel}`] : [])
-          ],
-          rows: [
-            { label: "Workspace ID", value: workspace.workspaceId },
-            {
-              label: "Effective Access",
-              value:
-                accessMode === "read_write"
-                  ? "Read and write (RW)"
-                  : accessMode === "read_only"
-                    ? "Read only (RO)"
-                    : "No workspace access"
-            },
-            {
-              label: "Access Source",
-              value:
-                inheritedLabel || (workspaceAssignment ? "workspace role" : "none")
-            },
-            {
-              label: "Role Assignment ID",
-              value:
-                inheritedAssignment?.roleAssignmentId ??
-                workspaceAssignment?.roleAssignmentId ??
-                "none"
-            }
-          ],
-          ...(inheritedAssignment
-            ? {}
-            : {
-                actionLabel:
-                  accessMode === "read_only"
-                    ? "Set Read Write"
-                    : accessMode === "read_write"
-                      ? "Set Read Only"
-                      : "Grant Read Only",
-                actionPayload: {
-                  adminWorkspaceAccessCommand:
-                    accessMode === "read_only" ? "read_write" : "read_only",
-                  workspaceKey: workspace.workspaceKey,
-                  roleAssignmentId: workspaceAssignment?.roleAssignmentId ?? ""
-                },
-                actions
-              })
-        } satisfies RecordCollectionItem;
-      });
-
-    return [
-      {
-        headline: adminUser.adminUser.username,
-        subline: adminUser.adminUser.displayName,
-        badges: [adminUser.adminUser.status, `${workspaceItems.length} workspace(s)`],
-        rows: [
-          { label: "Admin User ID", value: adminUser.adminUser.adminUserId },
-          { label: "Tenant Key", value: tenantKey },
-          {
-            label: "Read Write",
-            value: String(
-              workspaceItems.filter(item => item.badges.includes("read_write")).length
-            )
-          },
-          {
-            label: "Read Only",
-            value: String(
-              workspaceItems.filter(item => item.badges.includes("read_only")).length
-            )
-          },
-          {
-            label: "No Access",
-            value: String(
-              workspaceItems.filter(item => item.badges.includes("no access")).length
-            )
-          }
-        ]
-      },
-      ...workspaceItems
-    ];
   }
 
   get adminRoleAssignmentItems(): RecordCollectionItem[] {
@@ -3133,7 +2790,7 @@ export class OpsViewFacade {
           },
           {
             label: "Created",
-            value: this.formatDateTime(roleAssignment.createdAt)
+            value: formatDateTime(roleAssignment.createdAt)
           }
         ],
         selected:
@@ -3193,7 +2850,7 @@ export class OpsViewFacade {
       ),
       ...payload.items.map(auditEvent => ({
         headline: auditEvent.eventType,
-        subline: this.formatDateTime(auditEvent.occurredAt),
+        subline: formatDateTime(auditEvent.occurredAt),
         badges: [
           auditEvent.actorAdminUserId ? "actor" : "system",
           auditEvent.subjectAdminUserId ? "subject" : "no-subject"
@@ -3217,7 +2874,7 @@ export class OpsViewFacade {
           },
           {
             label: "Details",
-            value: this.stringifyValue(auditEvent.details)
+            value: diagnostics.stringifyValue(auditEvent.details)
           }
         ],
         selected:
@@ -3235,7 +2892,7 @@ export class OpsViewFacade {
 
   get opsActionItems(): RecordCollectionItem[] {
     const health = parseJsonDocument(this.ops.runtimeHealthView);
-    const metrics = parseJsonDocument<RuntimeMetricsPayload>(this.ops.runtimeMetricsView);
+    const metrics = parseJsonDocument<diagnostics.RuntimeMetricsPayload>(this.ops.runtimeMetricsView);
     const diagnostics = parseJsonDocument<GetRuntimeDiagnosticsResponse>(
       this.ops.runtimeDiagnosticsView
     );
@@ -3295,7 +2952,7 @@ export class OpsViewFacade {
       items.push({
         headline: latestError?.event ?? "Inspect error counters",
         subline: latestError
-          ? this.formatDateTime(latestError.occurredAt)
+          ? formatDateTime(latestError.occurredAt)
           : `${errorEntries.length} non-zero error bucket(s)`,
         badges: ["errors", "diagnostics"],
         rows: [
@@ -3407,534 +3064,67 @@ export class OpsViewFacade {
   }
 
   get readinessItems(): RecordCollectionItem[] {
-    const health = parseJsonDocument(this.ops.runtimeHealthView);
-    const healthStatus = readStringValue(health, ["health", "status"]) ?? "unknown";
-    const readinessStatus = readStringValue(health, ["readiness", "status"]) ?? "unknown";
-    const buildCommit =
-      readStringValue(health, ["manifest", "build", "commitSha"]) ?? "n/a";
-
-    return [
-      {
-        headline: readinessStatus,
-        subline: `health ${healthStatus}`,
-        badges: [this.ops.storageKind, `schema ${this.ops.storageSchemaVersion}`],
-        rows: [
-          { label: "Build Commit", value: buildCommit },
-          {
-            label: "Build Timestamp",
-            value: readStringValue(health, ["manifest", "build", "builtAt"]) ?? "n/a"
-          }
-        ]
-      }
-    ];
+    return diagnostics.readinessItems(this.ops);
   }
 
   get runtimeSurfaceItems(): RecordCollectionItem[] {
-    const health = parseJsonDocument(this.ops.runtimeHealthView);
-    const healthStatus = readStringValue(health, ["health", "status"]) ?? "unknown";
-    const readinessStatus = readStringValue(health, ["readiness", "status"]) ?? "unknown";
-    const phase = readStringValue(health, ["manifest", "phase"]) ?? "unknown";
-    const storageKind =
-      readStringValue(health, ["manifest", "storage", "kind"]) ?? this.ops.storageKind;
-    const storageSchemaVersion =
-      readStringValue(health, ["manifest", "storage", "schemaVersion"]) ??
-      String(this.ops.storageSchemaVersion);
-    const routeGroups = readStringValue(health, ["manifest", "routes"]) ?? "n/a";
-
-    return [
-      {
-        headline: phase,
-        subline: `health ${healthStatus} · readiness ${readinessStatus}`,
-        badges: [storageKind, `schema ${storageSchemaVersion}`],
-        rows: [
-          {
-            label: "Route Groups",
-            value: routeGroups
-          },
-          {
-            label: "Build Commit",
-            value: readStringValue(health, ["manifest", "build", "commitSha"]) ?? "n/a"
-          },
-          {
-            label: "Build Timestamp",
-            value: readStringValue(health, ["manifest", "build", "builtAt"]) ?? "n/a"
-          }
-        ]
-      }
-    ];
+    return diagnostics.runtimeSurfaceItems(this.ops);
   }
 
   get buildIdentityItems(): RecordCollectionItem[] {
-    const health = parseJsonDocument(this.ops.runtimeHealthView);
-    const phase = readStringValue(health, ["manifest", "phase"]) ?? "unknown";
-    const buildCommit =
-      readStringValue(health, ["manifest", "build", "commitSha"]) ?? "n/a";
-    const buildTimestamp =
-      readStringValue(health, ["manifest", "build", "builtAt"]) ?? "n/a";
-
-    return [
-      {
-        headline: buildCommit,
-        subline: phase,
-        badges: [this.ops.storageKind, `schema ${this.ops.storageSchemaVersion}`],
-        rows: [
-          {
-            label: "Build Timestamp",
-            value: buildTimestamp
-          },
-          {
-            label: "Readiness",
-            value: this.ops.readinessBadge
-          }
-        ]
-      }
-    ];
+    return diagnostics.buildIdentityItems(this.ops);
   }
 
   get manifestCapabilityItems(): RecordCollectionItem[] {
-    const manifest = parseJsonDocument<RuntimeHealthPayload>(
-      this.ops.runtimeHealthView
-    )?.manifest;
-    const capabilities = manifest?.capabilities ?? [];
-    if (capabilities.length === 0) {
-      return [];
-    }
-
-    const groupedCapabilities = capabilities.reduce<Record<string, string[]>>(
-      (groups, capability) => {
-        const groupName = this.capabilityGroupName(capability);
-        groups[groupName] = [...(groups[groupName] ?? []), capability];
-        return groups;
-      },
-      {}
-    );
-
-    return Object.entries(groupedCapabilities)
-      .sort(
-        (left, right) =>
-          right[1].length - left[1].length || left[0].localeCompare(right[0])
-      )
-      .map(([groupName, groupCapabilities]) => ({
-        headline: groupName,
-        subline: `${groupCapabilities.length} capability(s)`,
-        badges: groupCapabilities.slice(0, 3).map(capability =>
-          this.humanizeKey(capability)
-        ),
-        rows: [
-          {
-            label: "Capabilities",
-            value: groupCapabilities.map(capability => this.humanizeKey(capability)).join(", ")
-          },
-          {
-            label: "Manifest Coverage",
-            value: `${capabilities.length} total advertised capability(s)`
-          }
-        ]
-      }));
+    return diagnostics.manifestCapabilityItems(this.ops);
   }
 
   get manifestRouteGroupItems(): RecordCollectionItem[] {
-    const manifest = parseJsonDocument<RuntimeHealthPayload>(
-      this.ops.runtimeHealthView
-    )?.manifest;
-    const routeGroups = manifest?.routes ?? {};
-
-    return Object.entries(routeGroups)
-      .sort(([leftGroup], [rightGroup]) => leftGroup.localeCompare(rightGroup))
-      .map(([groupName, routes]) => {
-        const routeNames = this.flattenRouteNames(routes);
-        const listedRouteNames = routeNames.slice(0, 8);
-        const hiddenRouteCount = Math.max(
-          routeNames.length - listedRouteNames.length,
-          0
-        );
-        return {
-          headline: this.humanizeKey(groupName),
-          subline: `${this.countRouteLeaves(routes)} route(s)`,
-          badges: routeNames.slice(0, 3).map(routeName => this.humanizeKey(routeName)),
-          rows: [
-            {
-              label: "Route Names",
-              value: listedRouteNames.map(routeName => this.humanizeKey(routeName)).join(", ")
-            },
-            {
-              label: "Total Routes",
-              value: String(routeNames.length)
-            },
-            {
-              label: "Listed Routes",
-              value: String(listedRouteNames.length)
-            },
-            {
-              label: "Hidden Routes",
-              value: String(hiddenRouteCount)
-            },
-            {
-              label: "Raw Group",
-              value: groupName
-            }
-          ]
-        } satisfies RecordCollectionItem;
-      });
+    return diagnostics.manifestRouteGroupItems(this.ops);
   }
 
   get lifecycleItems(): RecordCollectionItem[] {
-    const diagnostics = parseJsonDocument<GetRuntimeDiagnosticsResponse>(
-      this.ops.runtimeDiagnosticsView
-    );
-    const runtime = diagnostics?.runtime;
-    if (!runtime) {
-      return [];
-    }
-
-    return [
-      {
-        headline: runtime.lifecycle.phase,
-        subline: `${runtime.uptimeSeconds.toFixed(1)}s uptime`,
-        badges: [
-          `${runtime.activeRequests} active`,
-          `${runtime.completedRequests} completed`
-        ],
-        rows: [
-          {
-            label: "Started",
-            value: this.formatDateTime(runtime.startedAt)
-          },
-          {
-            label: "Shutdown Requested",
-            value: runtime.lifecycle.shutdownRequestedAt
-              ? this.formatDateTime(runtime.lifecycle.shutdownRequestedAt)
-              : "no"
-          },
-          {
-            label: "Total Requests",
-            value: String(runtime.totalRequests)
-          }
-        ]
-      }
-    ];
+    return diagnostics.lifecycleItems(this.ops);
   }
 
   get runtimeDiagnosticsItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<GetRuntimeDiagnosticsResponse>(
-      this.ops.runtimeDiagnosticsView
-    );
-    return (
-      payload?.recentEvents.map(event => ({
-        headline: event.event,
-        subline: this.formatDateTime(event.occurredAt),
-        badges: [event.level],
-        rows: Object.entries(event.details).map(([key, value]) => ({
-          label: this.humanizeKey(key),
-          value: this.stringifyValue(value)
-        }))
-      })) ?? []
-    );
+    return diagnostics.runtimeDiagnosticsItems(this.ops);
   }
 
   get operationalEventSummaryItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<GetRuntimeDiagnosticsResponse>(
-      this.ops.runtimeDiagnosticsView
-    );
-    if (!payload) {
-      return [];
-    }
-
-    const infoCount = payload.recentEvents.filter(event => event.level === "info").length;
-    const errorCount = payload.recentEvents.filter(event => event.level === "error").length;
-    const latestEvent = payload.recentEvents[0];
-
-    return [
-      {
-        headline: latestEvent?.event ?? "no events",
-        subline: latestEvent ? this.formatDateTime(latestEvent.occurredAt) : "n/a",
-        badges: [`${infoCount} info`, `${errorCount} error`],
-        rows: [
-          {
-            label: "Recent Event Count",
-            value: String(payload.recentEvents.length)
-          },
-          {
-            label: "Latest Level",
-            value: latestEvent?.level ?? "n/a"
-          },
-          {
-            label: "Storage",
-            value: payload.storage.kind
-          }
-        ]
-      }
-    ];
+    return diagnostics.operationalEventSummaryItems(this.ops);
   }
 
   get runtimeConfigItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<GetRuntimeConfigResponse>(
-      this.ops.runtimeConfigView
-    );
-    const config = payload?.runtimeConfig;
-    if (!config) {
-      return [];
-    }
-
-    return [
-      {
-        headline: config.storage.kind,
-        subline: `port ${config.port}`,
-        badges: [
-          `schema ${config.storage.schemaVersion ?? "n/a"}`,
-          `drain ${config.shutdownDrainDelayMs}ms`
-        ],
-        rows: [
-          {
-            label: "Location",
-            value: config.storage.location ?? "in-memory"
-          },
-          {
-            label: "Build Sha Present",
-            value: config.environment.appBuildShaPresent ? "yes" : "no"
-          },
-          {
-            label: "Build Timestamp Present",
-            value: config.environment.appBuildTimestampPresent ? "yes" : "no"
-          },
-          {
-            label: "Operator Auth Required",
-            value: config.operatorAuthRequired ? "yes" : "no"
-          },
-          {
-            label: "Participant Login Sink",
-            value: `${config.participantLoginProtection.maxFailures} failures / ${config.participantLoginProtection.failureWindowMs}ms`
-          },
-          {
-            label: "Login Password Required",
-            value: config.participantLoginProtection.requirePassword ? "yes" : "no"
-          },
-          {
-            label: "JSON Body Limit",
-            value: `${config.maxJsonBodyBytes} bytes`
-          },
-          {
-            label: "Source Package JSON Limit",
-            value: `${config.maxSourcePackageJsonBodyBytes} bytes`
-          },
-          {
-            label: "Participant Progress JSON Limit",
-            value: `${config.maxParticipantProgressJsonBodyBytes} bytes`
-          },
-          {
-            label: "HTTP Timeouts",
-            value: `headers ${config.httpTimeouts.headersTimeoutMs}ms, request ${config.httpTimeouts.requestTimeoutMs}ms, keep-alive ${config.httpTimeouts.keepAliveTimeoutMs}ms`
-          },
-          {
-            label: "Postgres Url Present",
-            value: config.environment.firstSlicePostgresUrlPresent ? "yes" : "no"
-          }
-        ]
-      }
-    ];
+    return diagnostics.runtimeConfigItems(this.ops);
   }
 
   get processMetricsItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<RuntimeMetricsPayload>(this.ops.runtimeMetricsView);
-    if (!payload) {
-      return [];
-    }
-
-    return [
-      {
-        headline: payload.runtime.lifecycle.phase,
-        subline: `uptime ${payload.runtime.uptimeSeconds.toFixed(1)}s`,
-        badges: [
-          `${payload.runtime.activeRequests} active`,
-          `${payload.runtime.completedRequests} completed`
-        ],
-        rows: [
-          {
-            label: "Total Requests",
-            value: String(payload.runtime.totalRequests)
-          },
-          {
-            label: "RSS Memory",
-            value: this.formatMiB(payload.memory.rssBytes)
-          },
-          {
-            label: "Heap Used",
-            value: this.formatMiB(payload.memory.heapUsedBytes)
-          },
-          {
-            label: "Heap Total",
-            value: this.formatMiB(payload.memory.heapTotalBytes)
-          }
-        ]
-      }
-    ];
+    return diagnostics.processMetricsItems(this.ops);
   }
 
   get requestMethodItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<RuntimeMetricsPayload>(this.ops.runtimeMetricsView);
-    return this.mapCounterItems(
-      payload?.requestCountsByMethod,
-      "method",
-      value => [`${value} request(s)`]
-    );
+    return diagnostics.requestMethodItems(this.ops);
   }
 
   get requestRouteItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<RuntimeMetricsPayload>(this.ops.runtimeMetricsView);
-    if (!payload) {
-      return [];
-    }
-
-    return Object.entries(payload.requestCountsByRoute)
-      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-      .map(([route, count]) => {
-        const latency = payload.requestLatencyByRoute[route];
-        const averageLatencyMs =
-          latency && latency.count > 0 ? (latency.totalMs / latency.count).toFixed(1) : "n/a";
-        return {
-          headline: route,
-          subline: `${count} request(s)`,
-          badges: latency ? [`max ${latency.maxMs.toFixed(1)}ms`] : [],
-          rows: [
-            {
-              label: "Average Latency",
-              value: averageLatencyMs === "n/a" ? averageLatencyMs : `${averageLatencyMs}ms`
-            },
-            {
-              label: "Samples",
-              value: latency ? String(latency.count) : "0"
-            }
-          ]
-        } satisfies RecordCollectionItem;
-      });
+    return diagnostics.requestRouteItems(this.ops);
   }
 
   get routeLatencyBucketItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<RuntimeMetricsPayload>(this.ops.runtimeMetricsView);
-    if (!payload) {
-      return [];
-    }
-
-    return Object.entries(payload.requestLatencyByRoute)
-      .sort((left, right) => right[1].maxMs - left[1].maxMs || left[0].localeCompare(right[0]))
-      .map(([route, latency]) => {
-        const bucketSummary = Object.entries(latency.bucketCounts)
-          .filter(([, count]) => count > 0)
-          .slice(0, 4)
-          .map(([bucket, count]) => `${bucket}ms:${count}`)
-          .join(" · ");
-
-        return {
-          headline: route,
-          subline: `${latency.count} sample(s)`,
-          badges: [
-            `avg ${(latency.totalMs / Math.max(latency.count, 1)).toFixed(1)}ms`,
-            `max ${latency.maxMs.toFixed(1)}ms`
-          ],
-          rows: [
-            {
-              label: "Latency Buckets",
-              value: bucketSummary || "none"
-            },
-            {
-              label: "Total Time",
-              value: `${latency.totalMs.toFixed(1)}ms`
-            }
-          ]
-        } satisfies RecordCollectionItem;
-      });
+    return diagnostics.routeLatencyBucketItems(this.ops);
   }
 
   get responseStatusItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<RuntimeMetricsPayload>(this.ops.runtimeMetricsView);
-    return this.mapCounterItems(
-      payload?.responseCountsByStatusCode,
-      "status",
-      value => [`${value} response(s)`]
-    );
+    return diagnostics.responseStatusItems(this.ops);
   }
 
   get errorCountItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<RuntimeMetricsPayload>(this.ops.runtimeMetricsView);
-    return this.mapCounterItems(payload?.errorCounts, "error", value => [
-      value > 0 ? "attention" : "clear"
-    ]);
+    return diagnostics.errorCountItems(this.ops);
   }
 
   get operationalCards(): SummaryCard[] {
-    const health = parseJsonDocument(this.ops.runtimeHealthView);
-    const metrics = parseJsonDocument(this.ops.runtimeMetricsView);
-
-    const lifecycle = readStringValue(metrics, ["runtime", "lifecycle"]) ?? "unknown";
-    const uptimeSeconds =
-      readNumberValue(metrics, ["runtime", "uptimeSeconds"]) ?? null;
-    const completedRequests =
-      readNumberValue(metrics, ["runtime", "completedRequests"]) ?? 0;
-    const totalRequests =
-      readNumberValue(metrics, ["runtime", "totalRequests"]) ?? 0;
-    const activeRequests =
-      readNumberValue(metrics, ["runtime", "activeRequests"]) ?? 0;
-    const rssBytes = readNumberValue(metrics, ["memory", "rssBytes"]) ?? 0;
-    const buildCommit =
-      readStringValue(health, ["manifest", "build", "commitSha"]) ?? "n/a";
-
-    return [
-      {
-        label: "Readiness",
-        headline: this.ops.readinessBadge,
-        detail: `${this.ops.storageKind} schema ${this.ops.storageSchemaVersion}`
-      },
-      {
-        label: "Lifecycle",
-        headline: lifecycle,
-        detail:
-          uptimeSeconds == null
-            ? `Build ${buildCommit}`
-            : `${uptimeSeconds.toFixed(1)}s uptime · build ${buildCommit}`
-      },
-      {
-        label: "Requests",
-        headline: String(completedRequests),
-        detail: `${activeRequests} active · ${totalRequests} total`
-      },
-      {
-        label: "Memory",
-        headline: this.formatMiB(rssBytes),
-        detail: "Resident set size"
-      }
-    ];
-  }
-
-  private formatMiB(bytes: number): string {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-  }
-
-  private mapCounterItems(
-    counters: Record<string, number> | undefined,
-    label: string,
-    badgeFactory: (value: number) => string[]
-  ): RecordCollectionItem[] {
-    return Object.entries(counters ?? {})
-      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-      .map(([key, value]) => ({
-        headline: key,
-        subline: `${label} counter`,
-        badges: badgeFactory(value),
-        rows: [
-          {
-            label: "Count",
-            value: String(value)
-          }
-        ]
-      }));
-  }
-
-  private formatDateTime(value: string): string {
-    try {
-      return new Date(value).toLocaleString();
-    } catch {
-      return value;
-    }
+    return diagnostics.operationalCards(this.ops);
   }
 
   private buildReadWindowItem(
@@ -3957,73 +3147,6 @@ export class OpsViewFacade {
         }
       ]
     };
-  }
-
-  private humanizeKey(value: string): string {
-    return value
-      .replace(/([A-Z])/g, " $1")
-      .replace(/[_-]/g, " ")
-      .replace(/^\w/, firstCharacter => firstCharacter.toUpperCase());
-  }
-
-  private capabilityGroupName(capability: string): string {
-    if (capability.startsWith("admin_")) {
-      return "Admin Control";
-    }
-    if (
-      capability.startsWith("source_") ||
-      capability.startsWith("import_") ||
-      capability.startsWith("content_")
-    ) {
-      return "Content Release";
-    }
-    if (
-      capability.startsWith("participant_") ||
-      capability.startsWith("test_run_")
-    ) {
-      return "Participant Runtime";
-    }
-    if (capability.startsWith("workspace_") || capability.startsWith("tenant_")) {
-      return "Workspace Setup";
-    }
-    if (capability.startsWith("study_") || capability.startsWith("monitor_")) {
-      return "Monitoring";
-    }
-    if (
-      capability.startsWith("response_") ||
-      capability.startsWith("review_") ||
-      capability.startsWith("log_") ||
-      capability.startsWith("result_") ||
-      capability.startsWith("detailed_")
-    ) {
-      return "Operator Reads";
-    }
-    if (capability.startsWith("system_") || capability.startsWith("frontend_")) {
-      return "Runtime Surface";
-    }
-    return "Other";
-  }
-
-  private countRouteLeaves(value: unknown): number {
-    if (typeof value === "string") {
-      return 1;
-    }
-    if (!value || typeof value !== "object") {
-      return 0;
-    }
-    return Object.values(value).reduce(
-      (total, child) => total + this.countRouteLeaves(child),
-      0
-    );
-  }
-
-  private flattenRouteNames(value: unknown): string[] {
-    if (!value || typeof value !== "object") {
-      return [];
-    }
-    return Object.entries(value).flatMap(([key, child]) =>
-      typeof child === "string" ? [key] : this.flattenRouteNames(child)
-    );
   }
 
   private async loadApplicationSettingsDraft(force = false): Promise<void> {
@@ -4094,17 +3217,4 @@ export class OpsViewFacade {
     )}T${component(date.getHours())}:${component(date.getMinutes())}`;
   }
 
-  private stringifyValue(value: unknown): string {
-    if (value == null) {
-      return "null";
-    }
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-      return String(value);
-    }
-    try {
-      return JSON.stringify(value);
-    } catch {
-      return "[unserializable]";
-    }
-  }
 }

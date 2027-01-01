@@ -1,3 +1,6 @@
+import * as monitorParticipant from "./study-monitor-participant";
+import * as actions from "./workspace-actions";
+import { formatStudyDate } from "./study-date";
 import {
   openRuntimeActions,
   reviewResponseActions,
@@ -10,8 +13,6 @@ import { Router } from "@angular/router";
 import type {
   GetStudyMonitorBookletResponse,
   GetStudyMonitorGroupResponse,
-  GetStudyMonitorParticipantResponse,
-  GetStudyMonitorParticipantMatrixResponse,
   GetStudyMonitorRunResponse,
   GetStudyMonitorSummaryResponse,
   GetStudyMonitorUnitResponse,
@@ -47,10 +48,7 @@ import { RewriteAppRuntimeService } from "./rewrite-app-runtime.service";
 import { RewriteAppOperatorAccessService } from "./rewrite-app-operator-access.service";
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { RewriteAppViewStateService } from "./rewrite-app-view-state.service";
-import {
-  RewriteAppWorkspaceService,
-  normalizeStudyMonitorMatrixVisibleLimit
-} from "./rewrite-app-workspace.service";
+import { RewriteAppWorkspaceService } from "./rewrite-app-workspace.service";
 import { ConfirmationDialogService } from "./confirmation-dialog.service";
 import { RewriteAppShellRequestService } from "./rewrite-app-shell-request.service";
 import { InterfaceModeService } from "./interface-mode.service";
@@ -194,293 +192,11 @@ export class WorkspaceViewFacade {
   }
 
   get studyMonitorParticipantMatrixItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<GetStudyMonitorParticipantMatrixResponse>(
-      this.workspace.studyMonitorParticipantMatrixView
-    );
-    const matrix = payload?.studyMonitorParticipantMatrix;
-    if (!matrix) {
-      return [];
-    }
-
-    const loginFilter = this.workspace.studyMonitorMatrixLoginFilter
-      .trim()
-      .toLowerCase();
-    const groupFilter = this.workspace.studyMonitorMatrixGroupFilter
-      .trim()
-      .toLowerCase();
-    const bookletFilter = this.workspace.studyMonitorMatrixBookletFilter
-      .trim()
-      .toLowerCase();
-    const unitFilter = this.workspace.studyMonitorMatrixUnitFilter
-      .trim()
-      .toLowerCase();
-    const statusFilter = this.workspace.studyMonitorMatrixStatusFilter.trim();
-    const answerFilter = this.workspace.studyMonitorMatrixAnswerFilter.trim();
-    const visibleLimit = normalizeStudyMonitorMatrixVisibleLimit(
-      this.workspace.studyMonitorMatrixLimit
-    );
-    const filteredRows = matrix.rows.filter(row => {
-      if (
-        loginFilter &&
-        !`${row.loginKey} ${row.displayName ?? ""}`.toLowerCase().includes(loginFilter)
-      ) {
-        return false;
-      }
-      if (groupFilter && !row.groupKey.toLowerCase().includes(groupFilter)) {
-        return false;
-      }
-      if (
-        bookletFilter &&
-        !`${row.bookletKey ?? ""} ${row.rosterBookletKey ?? ""}`
-          .toLowerCase()
-          .includes(bookletFilter)
-      ) {
-        return false;
-      }
-      if (
-        unitFilter &&
-        !`${row.unitKey} ${row.unitLabel}`.toLowerCase().includes(unitFilter)
-      ) {
-        return false;
-      }
-      if (statusFilter && row.testRunStatus !== statusFilter) {
-        return false;
-      }
-      if (answerFilter === "answered" && !row.answered) {
-        return false;
-      }
-      if (answerFilter === "missing" && row.answered) {
-        return false;
-      }
-      return true;
-    });
-
-    const waitingRows = filteredRows.filter(
-      row => row.testRunStatus === "not_started"
-    );
-    const activeRows = filteredRows.filter(row =>
-      ["running", "paused"].includes(row.testRunStatus)
-    );
-    const missingRows = filteredRows.filter(row => row.expected && !row.answered);
-    const displayedRows = filteredRows.slice(0, visibleLimit);
-    const hiddenRowCount = Math.max(filteredRows.length - displayedRows.length, 0);
-
-    return [
-      {
-        headline: `${matrix.workspaceKey} participant matrix`,
-        subline: `${matrix.rows.length} participant-unit row(s), ${filteredRows.length} after filters, generated ${this.formatDateTime(matrix.generatedAt)}`,
-        badges: [
-          `${waitingRows.length} not started`,
-          `${activeRows.length} active`,
-          `${missingRows.length} missing answer(s)`,
-          ...(hiddenRowCount > 0 ? [`${hiddenRowCount} more row(s)`] : [])
-        ],
-        rows: [
-          { label: "Tenant", value: matrix.tenantKey },
-          { label: "Workspace", value: matrix.workspaceKey },
-          { label: "Total Rows", value: String(matrix.rows.length) },
-          { label: "Filtered Rows", value: String(filteredRows.length) },
-          { label: "Displayed Rows", value: String(displayedRows.length) },
-          { label: "Hidden Rows", value: String(hiddenRowCount) },
-          { label: "Visible Limit", value: String(visibleLimit) },
-          { label: "Generated", value: this.formatDateTime(matrix.generatedAt) }
-        ]
-      },
-      ...displayedRows.map(row => {
-        const matrixActionPayload = {
-          participantLoginKey: row.loginKey,
-          unitKey: row.unitKey,
-          participantSessionId: row.participantSessionId ?? "",
-          testRunId: row.testRunId ?? "",
-          loginKey: row.loginKey,
-          groupKey: row.groupKey,
-          bookletKey: row.bookletKey ?? row.rosterBookletKey ?? "",
-          currentUnitKey: row.unitKey
-        };
-
-        return {
-          headline: row.displayName ?? row.loginKey,
-          subline: `${row.unitLabel || row.unitKey || "No unit"} in ${row.bookletKey ?? "no booklet"}`,
-          badges: [
-            row.participantSessionStatus,
-            row.testRunStatus,
-            row.answered ? "answered" : "missing",
-            `${row.reviewCount} review(s)`
-          ],
-          rows: [
-            { label: "Login", value: row.loginKey },
-            { label: "Group", value: row.groupLabel },
-            { label: "Roster Booklet", value: row.rosterBookletKey ?? "none" },
-            { label: "Unit", value: row.unitKey || "none" },
-            { label: "Expected", value: row.expected ? "yes" : "no" },
-            { label: "Response Length", value: String(row.responseLength) },
-            {
-              label: "Latest Activity",
-              value: row.latestActivityAt
-                ? this.formatDateTime(row.latestActivityAt)
-                : "none"
-            }
-          ],
-          actionLabel: row.testRunId ? "Open Run Detail" : "Open Participant Detail",
-          actionPayload: matrixActionPayload,
-          actions: [
-            {
-              label: "Open Participant Detail",
-              payload: {
-                participantLoginKey: row.loginKey,
-                groupKey: row.groupKey
-              }
-            },
-            ...(row.answered
-              ? reviewResponseActions(matrixActionPayload)
-              : openRuntimeActions(matrixActionPayload))
-          ]
-        };
-      })
-    ];
+    return monitorParticipant.studyMonitorParticipantMatrixItems(this.workspace);
   }
 
   get studyMonitorParticipantItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<GetStudyMonitorParticipantResponse>(
-      this.workspace.studyMonitorParticipantView
-    );
-    const detail = payload?.studyMonitorParticipant;
-    if (!detail) {
-      return [];
-    }
-
-    return [
-      {
-        headline: detail.displayName ?? detail.loginKey,
-        subline: `${detail.groupLabel ?? detail.groupKey ?? "no group"} in ${detail.rosterBookletKey ?? "no assigned booklet"}`,
-        badges: [
-          `${detail.participantSessionCount} session(s)`,
-          `${detail.testRunCount} run(s)`,
-          `${detail.responseCount} response(s)`,
-          `${detail.reviewCount} review(s)`
-        ],
-        rows: [
-          { label: "Login", value: detail.loginKey },
-          {
-            label: "Group",
-            value: detail.groupLabel ?? detail.groupKey ?? "none"
-          },
-          { label: "Display Name", value: detail.displayName ?? "none" },
-          { label: "Roster Booklet", value: detail.rosterBookletKey ?? "none" },
-          {
-            label: "Latest Activity",
-            value: detail.latestActivityAt
-              ? this.formatDateTime(detail.latestActivityAt)
-              : "none"
-          },
-          {
-            label: "Generated",
-            value: this.formatDateTime(detail.generatedAt)
-          }
-        ]
-      },
-      ...detail.unitRows.map(row => {
-        const unitActionPayload = {
-          subjectType: "test_run",
-          subjectId: row.testRunId ?? "",
-          testRunId: row.testRunId ?? "",
-          participantSessionId: row.participantSessionId ?? "",
-          loginKey: row.loginKey,
-          groupKey: detail.groupKey ?? "",
-          bookletKey: row.bookletKey ?? detail.rosterBookletKey ?? "",
-          currentUnitKey: row.unitKey
-        };
-
-        return {
-          headline: row.unitLabel || row.unitKey || "No unit",
-          subline: `${row.bookletKey ?? "no booklet"} / ${row.testRunStatus}`,
-          badges: [
-            row.expected ? "expected" : "unexpected",
-            row.answered ? "answered" : "missing",
-            row.participantSessionStatus,
-            `${row.reviewCount} review(s)`
-          ],
-          rows: [
-            { label: "Unit", value: row.unitKey || "none" },
-            { label: "Booklet", value: row.bookletKey ?? "none" },
-            { label: "Test Run", value: row.testRunId ?? "none" },
-            ...this.participantSessionLinkRows(row.participantSessionId, {
-              loginKey: row.loginKey,
-              groupKey: row.groupKey,
-              testRunId: row.testRunId,
-              bookletKey:
-                detail.testRuns.find(item => item.testRun.testRunId === row.testRunId)
-                  ?.testRun.bookletAssignmentKey ?? row.bookletKey
-            }),
-            { label: "Response Length", value: String(row.responseLength) },
-            {
-              label: "Latest Activity",
-              value: row.latestActivityAt
-                ? this.formatDateTime(row.latestActivityAt)
-                : "none"
-            }
-          ],
-          actionLabel: row.testRunId ? "Open Run Detail" : undefined,
-          actionPayload: unitActionPayload,
-          actions: row.answered
-            ? reviewResponseActions(unitActionPayload)
-            : openRuntimeActions(unitActionPayload)
-        };
-      }),
-      ...detail.testRuns.map(item => {
-        const runActionPayload = {
-          subjectType: "test_run",
-          subjectId: item.testRun.testRunId,
-          testRunId: item.testRun.testRunId,
-          participantSessionId:
-            item.participantSession?.participantSessionId ?? "",
-          loginKey: detail.loginKey,
-          groupKey: item.participantSession?.groupKey ?? detail.groupKey ?? "",
-          bookletKey: item.testRun.bookletKey,
-          currentUnitKey: item.testRun.currentUnitKey ?? ""
-        };
-
-        return {
-          headline: item.testRun.bookletKey,
-          subline: item.testRun.testRunId,
-          badges: [
-            item.testRun.status,
-            `${item.responseCount} response(s)`,
-            `${item.reviewCount} review(s)`
-          ],
-          rows: [
-            {
-              label: "Participant Session",
-              value: item.participantSession?.participantSessionId ?? "none"
-            },
-            ...this.participantSessionLinkRows(
-              item.participantSession?.participantSessionId,
-              {
-                loginKey: item.participantSession?.loginKey,
-                groupKey: item.participantSession?.groupKey,
-                testRunId: item.testRun.testRunId,
-                bookletKey: item.testRun.bookletAssignmentKey ?? item.testRun.bookletKey
-              }
-            ),
-            { label: "Current Unit", value: item.testRun.currentUnitKey ?? "none" },
-            {
-              label: "Started",
-              value: this.formatDateTime(item.testRun.createdAt)
-            },
-            {
-              label: "Updated",
-              value: this.formatDateTime(item.testRun.updatedAt)
-            }
-          ],
-          actionLabel: "Open Run Detail",
-          actionPayload: runActionPayload,
-          actions:
-            item.responseCount > 0
-              ? reviewResponseActions(runActionPayload)
-              : openRuntimeActions(runActionPayload)
-        };
-      })
-    ];
+    return monitorParticipant.studyMonitorParticipantItems(this.workspace, this.participantSessionLinkRows);
   }
 
   get studyMonitorItems(): RecordCollectionItem[] {
@@ -523,7 +239,7 @@ export class WorkspaceViewFacade {
           { label: "Reviews", value: String(summary.reviewCount) },
           {
             label: "Generated",
-            value: this.formatDateTime(summary.generatedAt)
+            value: formatStudyDate(summary.generatedAt)
           }
         ]
       },
@@ -546,7 +262,7 @@ export class WorkspaceViewFacade {
           {
             label: "Latest Activity",
             value: group.latestActivityAt
-              ? this.formatDateTime(group.latestActivityAt)
+              ? formatStudyDate(group.latestActivityAt)
               : "none"
           }
         ],
@@ -577,7 +293,7 @@ export class WorkspaceViewFacade {
           {
             label: "Latest Activity",
             value: booklet.latestActivityAt
-              ? this.formatDateTime(booklet.latestActivityAt)
+              ? formatStudyDate(booklet.latestActivityAt)
               : "none"
           }
         ],
@@ -605,7 +321,7 @@ export class WorkspaceViewFacade {
           {
             label: "Latest Activity",
             value: unit.latestActivityAt
-              ? this.formatDateTime(unit.latestActivityAt)
+              ? formatStudyDate(unit.latestActivityAt)
               : "none"
           }
         ],
@@ -716,7 +432,7 @@ export class WorkspaceViewFacade {
         {
           label: "Latest Activity",
           value: booklet.latestActivityAt
-            ? this.formatDateTime(booklet.latestActivityAt)
+            ? formatStudyDate(booklet.latestActivityAt)
             : "none"
         }
       ],
@@ -756,7 +472,7 @@ export class WorkspaceViewFacade {
         {
           label: "Latest Activity",
           value: unit.latestActivityAt
-            ? this.formatDateTime(unit.latestActivityAt)
+            ? formatStudyDate(unit.latestActivityAt)
             : "none"
         }
       ],
@@ -817,7 +533,7 @@ export class WorkspaceViewFacade {
             {
               label: "Latest Activity",
               value: unit.latestActivityAt
-                ? this.formatDateTime(unit.latestActivityAt)
+                ? formatStudyDate(unit.latestActivityAt)
                 : "none"
             },
             {
@@ -925,7 +641,7 @@ export class WorkspaceViewFacade {
   get studyMonitorReviewQueueItems(): RecordCollectionItem[] {
     return studyMonitorReviewQueueItems(
       this.workspace.studyMonitorParticipantMatrixView,
-      value => this.formatDateTime(value)
+      value => formatStudyDate(value)
     );
   }
 
@@ -956,7 +672,7 @@ export class WorkspaceViewFacade {
           value: this.buildParticipantEntryUrl(rosterEntry),
           href: this.buildParticipantEntryUrl(rosterEntry)
         },
-        { label: "Imported", value: this.formatDateTime(rosterEntry.importedAt) }
+        { label: "Imported", value: formatStudyDate(rosterEntry.importedAt) }
       ],
       actionLabel: "Prepare Runtime",
       actionPayload: {
@@ -1012,7 +728,7 @@ export class WorkspaceViewFacade {
           { label: "Completed Runs", value: String(detail.completedCount) },
           {
             label: "Generated",
-            value: this.formatDateTime(detail.generatedAt)
+            value: formatStudyDate(detail.generatedAt)
           }
         ]
       },
@@ -1045,7 +761,7 @@ export class WorkspaceViewFacade {
           },
           {
             label: "Imported",
-            value: this.formatDateTime(rosterEntry.importedAt)
+            value: formatStudyDate(rosterEntry.importedAt)
           }
         ],
         actionLabel: "Open Participant Detail",
@@ -1073,7 +789,7 @@ export class WorkspaceViewFacade {
           {
             label: "Latest Activity",
             value: unit.latestActivityAt
-              ? this.formatDateTime(unit.latestActivityAt)
+              ? formatStudyDate(unit.latestActivityAt)
               : "none"
           }
         ],
@@ -1134,7 +850,7 @@ export class WorkspaceViewFacade {
             { label: "Reviews", value: String(item.reviewCount) },
             {
               label: "Updated",
-              value: this.formatDateTime(item.testRun.updatedAt)
+              value: formatStudyDate(item.testRun.updatedAt)
             }
           ],
           actionLabel: "Open Run Detail",
@@ -1180,7 +896,7 @@ export class WorkspaceViewFacade {
           { label: "Tracked Units", value: String(detail.unitProgress.length) },
           {
             label: "Generated",
-            value: this.formatDateTime(detail.generatedAt)
+            value: formatStudyDate(detail.generatedAt)
           },
           {
             label: "Latest Session",
@@ -1235,7 +951,7 @@ export class WorkspaceViewFacade {
           },
           {
             label: "Imported",
-            value: this.formatDateTime(rosterEntry.importedAt)
+            value: formatStudyDate(rosterEntry.importedAt)
           }
         ],
         actionLabel: "Open Participant Detail",
@@ -1286,7 +1002,7 @@ export class WorkspaceViewFacade {
           {
             label: "Latest Activity",
             value: session.latestActivityAt
-              ? this.formatDateTime(session.latestActivityAt)
+              ? formatStudyDate(session.latestActivityAt)
               : "none"
           }
         ],
@@ -1319,7 +1035,7 @@ export class WorkspaceViewFacade {
           {
             label: "Latest Activity",
             value: unit.latestActivityAt
-              ? this.formatDateTime(unit.latestActivityAt)
+              ? formatStudyDate(unit.latestActivityAt)
               : "none"
           }
         ],
@@ -1373,7 +1089,7 @@ export class WorkspaceViewFacade {
             { label: "Reviews", value: String(item.reviewCount) },
             {
               label: "Updated",
-              value: this.formatDateTime(item.testRun.updatedAt)
+              value: formatStudyDate(item.testRun.updatedAt)
             }
           ],
           actionLabel: "Open Run Detail",
@@ -1422,7 +1138,7 @@ export class WorkspaceViewFacade {
           { label: "Completed Runs", value: String(detail.completedRunCount) },
           {
             label: "Generated",
-            value: this.formatDateTime(detail.generatedAt)
+            value: formatStudyDate(detail.generatedAt)
           }
         ]
       },
@@ -1447,7 +1163,7 @@ export class WorkspaceViewFacade {
           },
           {
             label: "Imported",
-            value: this.formatDateTime(rosterEntry.importedAt)
+            value: formatStudyDate(rosterEntry.importedAt)
           }
         ],
         actionLabel: "Open Participant Detail",
@@ -1512,7 +1228,7 @@ export class WorkspaceViewFacade {
             { label: "Response Length", value: String(item.responseLength) },
             {
               label: "Updated",
-              value: this.formatDateTime(item.testRun.updatedAt)
+              value: formatStudyDate(item.testRun.updatedAt)
             }
           ],
           actionLabel: "Open Run Detail",
@@ -1528,143 +1244,12 @@ export class WorkspaceViewFacade {
   get studyMonitorRunItems(): RecordCollectionItem[] {
     return studyMonitorRunItems(
       this.workspace.studyMonitorRunView,
-      value => this.formatDateTime(value)
+      value => formatStudyDate(value)
     );
   }
 
   get workspaceActionItems(): RecordCollectionItem[] {
-    const payload = parseJsonDocument<GetWorkspaceOverviewResponse>(
-      this.workspace.workspaceOverviewView
-    );
-    const detail = payload?.workspaceOverview;
-    const items: RecordCollectionItem[] = [];
-    const tenantKey = this.workspace.tenantKey.trim();
-    const workspaceKey = this.workspace.workspaceKey.trim();
-
-    if (!detail) {
-      items.push({
-        headline: "Bootstrap workspace scope",
-        subline: workspaceKey || "workspace key missing",
-        badges: ["setup", tenantKey ? "tenant ready" : "tenant missing"],
-        rows: [
-          {
-            label: "Tenant",
-            value: tenantKey || "enter a tenant key first"
-          },
-          {
-            label: "Workspace",
-            value: workspaceKey || "enter a workspace key first"
-          },
-          {
-            label: "Expected Result",
-            value: "Create or reuse the tenant and workspace, then load the overview"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { workspaceCommand: "bootstrapWorkspace" }
-      });
-      return items;
-    }
-
-    if (detail.sourcePackageCount === 0) {
-      items.push({
-        headline: "Start content intake",
-        subline: "No packages have been imported yet",
-        badges: ["content", "empty"],
-        rows: [
-          {
-            label: "Active Release",
-            value: detail.activeContentReleaseId ?? "none"
-          },
-          {
-            label: "Expected Result",
-            value: "Open Content with the current scope and load its read models"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { workspaceCommand: "openContent" }
-      });
-    } else if (!detail.activeContentReleaseId) {
-      items.push({
-        headline: "Finish release activation",
-        subline: `${detail.sourcePackageCount} package(s), ${detail.contentReleaseCount} release(s)`,
-        badges: ["content", "activation"],
-        rows: [
-          {
-            label: "Imports",
-            value: String(detail.importJobCount)
-          },
-          {
-            label: "Expected Result",
-            value: "Open Content to check readiness or activate a staged release"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { workspaceCommand: "openContent" }
-      });
-    }
-
-    if (detail.activeContentReleaseId && detail.participantSessionCount === 0) {
-      items.push({
-        headline: "Start participant runtime",
-        subline: detail.activeContentReleaseId,
-        badges: ["runtime", "no sessions"],
-        rows: [
-          {
-            label: "Participant Sessions",
-            value: "0"
-          },
-          {
-            label: "Expected Result",
-            value: "Open Runtime so a participant can sign in against the active release"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { workspaceCommand: "openRuntime" }
-      });
-    }
-
-    if (detail.openTestRunCount > 0) {
-      items.push({
-        headline: "Review open runtime blockers",
-        subline: `${detail.openTestRunCount} open run(s)`,
-        badges: ["runtime", "activation guard"],
-        rows: [
-          {
-            label: "Active Release",
-            value: detail.activeContentReleaseId ?? "none"
-          },
-          {
-            label: "Expected Result",
-            value: "Open Runtime and refresh monitor state for active runs"
-          }
-        ],
-        actionLabel: "Apply Suggestion",
-        actionPayload: { workspaceCommand: "openRuntime" }
-      });
-    }
-
-    items.push({
-      headline: "Refresh workspace overview",
-      subline: `${detail.sourcePackageCount} package(s), ${detail.participantSessionCount} participant session(s)`,
-      badges: ["read model"],
-      rows: [
-        {
-          label: "Latest Import",
-          value: detail.latestImportJobAt
-            ? this.formatDateTime(detail.latestImportJobAt)
-            : "none"
-        },
-        {
-          label: "Expected Result",
-          value: "Reload release, import, participant, and open-run counters"
-        }
-      ],
-      actionLabel: "Apply Suggestion",
-      actionPayload: { workspaceCommand: "refreshWorkspaceOverview" }
-    });
-
-    return items;
+    return actions.workspaceActionItems(this.workspace);
   }
 
   get workspaceOverviewItems(): RecordCollectionItem[] {
@@ -1700,7 +1285,7 @@ export class WorkspaceViewFacade {
           {
             label: "Latest Import",
             value: detail.latestImportJobAt
-              ? this.formatDateTime(detail.latestImportJobAt)
+              ? formatStudyDate(detail.latestImportJobAt)
               : "none"
           }
         ]
@@ -1763,7 +1348,7 @@ export class WorkspaceViewFacade {
         badges: [tenant.status],
         rows: [
           { label: "Tenant ID", value: tenant.tenantId },
-          { label: "Created", value: this.formatDateTime(tenant.createdAt) }
+          { label: "Created", value: formatStudyDate(tenant.createdAt) }
         ],
         selected: tenant.tenantKey === this.workspace.tenantKey,
         actionLabel: "Use Tenant",
@@ -1824,11 +1409,11 @@ export class WorkspaceViewFacade {
         rows: [
           { label: "Workspace ID", value: workspace.workspaceId },
           { label: "Tenant ID", value: workspace.tenantId },
-          { label: "Created", value: this.formatDateTime(workspace.createdAt) },
+          { label: "Created", value: formatStudyDate(workspace.createdAt) },
           {
             label: "Latest File Modification",
             value: workspace.latestFileModificationAt
-              ? this.formatDateTime(workspace.latestFileModificationAt)
+              ? formatStudyDate(workspace.latestFileModificationAt)
               : "No files"
           }
         ],
@@ -1869,7 +1454,7 @@ export class WorkspaceViewFacade {
           {
             label: "Latest Import",
             value: detail.latestImportJobAt
-              ? this.formatDateTime(detail.latestImportJobAt)
+              ? formatStudyDate(detail.latestImportJobAt)
               : "none"
           },
           {
@@ -1953,7 +1538,7 @@ export class WorkspaceViewFacade {
       },
       ...displayedItems.map(item => ({
         headline: item.activityEvent.summary,
-        subline: `${item.activityEvent.eventType} · ${this.formatDateTime(item.activityEvent.occurredAt)}`,
+        subline: `${item.activityEvent.eventType} · ${formatStudyDate(item.activityEvent.occurredAt)}`,
         badges: [
           item.activityEvent.subjectType,
           item.activityEvent.actorId ?? "system"
@@ -2014,7 +1599,7 @@ export class WorkspaceViewFacade {
         { label: "Content", value: item.testLog.logContent || "—" },
         { label: "Run", value: item.testLog.testRunId },
         { label: "Original Unit", value: item.testLog.originalUnitId ?? "—" },
-        { label: "Recorded", value: this.formatDateTime(item.testLog.recordedAt) }
+        { label: "Recorded", value: formatStudyDate(item.testLog.recordedAt) }
       ]
     }));
   }
@@ -2056,7 +1641,7 @@ export class WorkspaceViewFacade {
 
         return {
           headline: item.activityEvent.eventType,
-          subline: this.formatDateTime(item.activityEvent.occurredAt),
+          subline: formatStudyDate(item.activityEvent.occurredAt),
           badges: [
             item.activityEvent.subjectType,
             item.activityEvent.actorId ?? "system"
@@ -2956,11 +2541,6 @@ export class WorkspaceViewFacade {
       loginKey: matchingItem.participantSession.loginKey,
       groupKey: matchingItem.participantSession.groupKey
     };
-  }
-
-  private formatDateTime(value: string): string {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
   }
 
   private formatTimestampMillis(value: number): string {

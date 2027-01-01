@@ -1,47 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
-import { productionApiRoutes, resolveRoutePath } from "@testcenter-rewrite-app/contracts";
-const {createParticipantSaveBarriers}=await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(readFileSync(new URL('../apps/web/src/app/participant-save-barrier.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText).toString('base64')}`);
+import "@angular/compiler";
+import { loadWebModule } from "./test-web-module.mjs";
 
-const transpile = source => ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-}).outputText;
-const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-// Keep the production durable outbox. Only the worker transport is supplied by
-// the host; the actual shipped worker has its own independent regression suite.
-const workerUrl = moduleUrl(`
-  export function queueParticipantSaveForBackgroundDelivery() {}
-  export function removeParticipantSaveFromBackgroundDelivery() {}
-  export function discardParticipantBackgroundSavesForRun() {}
-`);
-const logIdentities = await import(moduleUrl(transpile(readFileSync(new URL(
-  "../apps/web/src/app/participant-test-log-identities.ts", import.meta.url
-), "utf8"))));
-const outboxSource = readFileSync(new URL("../apps/web/src/app/participant-save-outbox.ts", import.meta.url), "utf8");
-const outbox = await import(moduleUrl(transpile(outboxSource).replace(
-  'from "./participant-save-background-sync"', `from ${JSON.stringify(workerUrl)}`
-)));
-const facadeSource = readFileSync(new URL("../apps/web/src/app/participant-view.facade.ts", import.meta.url), "utf8");
-const ast = ts.createSourceFile("participant-view.facade.ts", facadeSource, ts.ScriptTarget.ES2022, true);
-const declaration = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "ParticipantViewFacade");
-const methods = ["saveVeronaResponse", "saveVeronaTestLogs", "effectiveUnitResponse", "scheduleVeronaSaveDrain", "clearVeronaSaveBuffer", "drainVeronaSaveQueue",
-  "nextPersistentVeronaSave", "restorePersistentVeronaSave", "retryVeronaSave", "removeMatchingDeliveredOutbox", "settleVeronaAutoSaveBeforeForegroundAction"].map(name => {
-  const method = declaration?.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(ast) === name);
-  assert.ok(method, `The production ${name} method must exist.`);
-  return method.getText(ast);
-});
-const { createSaveHost } = await import(moduleUrl(transpile(`
-  export const createSaveHost = (outbox, productionApiRoutes, resolveRoutePath, prettyPrintJson, logIdentities) => {
-    const { carriedParticipantTestLogBatches, identifyParticipantTestLogEntries } = logIdentities;
-    const { createParticipantSaveOutboxEntry, persistParticipantSaveOutboxEntry, removeParticipantSaveOutboxEntry,
-      queueParticipantSaveOutboxEntryForBackgroundDelivery, findParticipantSaveOutboxEntryForUnit,
-      findParticipantSaveOutboxEntry } = outbox;
-    return class SaveHost { ${methods.join("\n")} };
-  };
-`)));
-const SaveHost = createSaveHost(outbox, productionApiRoutes, resolveRoutePath, value => JSON.stringify(value), logIdentities);
+const web = new URL("../apps/web/src/app/", import.meta.url);
+const { ParticipantViewFacade } = await loadWebModule(web, "participant-view.facade");
+const { createParticipantSaveBarriers } = await loadWebModule(web, "participant-save-barrier");
+const outbox = await loadWebModule(web, "participant-save-outbox");
+
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
@@ -69,7 +35,7 @@ const withHost = async action => {
   };
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
   Object.defineProperty(globalThis, "window", { configurable: true, value: { setTimeout, clearTimeout } });
-  const host = new SaveHost();
+  const host = {};
   const currentState = {
     testRun: { testRunId: "selected-run", status: "running", unitResponses: {} },
     currentUnit: { unitKey: "2" }, bookletUnits: Array.from({ length: 28 }, (_, index) => ({ unitKey: String(index + 1) })),
@@ -91,6 +57,8 @@ const withHost = async action => {
   host.veronaSaveRetryRunId = null;
   host.currentStateAppliedRefreshSequence = 1;
   host.hasControllerError = false;
+  host.pendingControllerStatus = undefined;
+  host.veronaPlayer = undefined;
   host.veronaForegroundSaveSettlement = false;
   host.veronaSaveBufferTimeout = null;
   host.veronaSaveBufferDueAtMs = null;
@@ -108,6 +76,9 @@ const withHost = async action => {
     return host.respond(body, path);
   } };
   host.respond = body => ({ testRun: { testRunId: currentState.testRun.testRunId, unitResponses: { [body.responseUnitKey]: body.unitResponse } } });
+  // Resolve the complete production class and outbox. Own fixture properties
+  // stand in for the injected services and getters of an Angular instance.
+  Object.setPrototypeOf(host, ParticipantViewFacade.prototype);
   try { await action({ host, calls, currentState, storage }); }
   finally {
     host.clearVeronaSaveBuffer();

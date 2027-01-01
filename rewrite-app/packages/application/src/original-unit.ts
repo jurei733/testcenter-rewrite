@@ -1,3 +1,4 @@
+import {nativeDataParts, nativeResponseType} from './reporting/unit-response.js';
 import {originalUnitLogIdPrefix} from '@testcenter-rewrite-app/domain';
 import type {OriginalNativeUnit,ParticipantTestLog} from '@testcenter-rewrite-app/domain';
 import type { FirstSliceRepository } from './ports/repository-contracts.js';
@@ -41,7 +42,7 @@ export function createOriginalUnitPort(input:{
    const unit=await input.repository.getOriginalUnit(value,testNumber);if(unit?.unknownHistory)throw originalUnitHistoryUnavailable();
    const {captureAttachment,...definition}=file;
    const pending=request.nativeUnitProtocol==='1'&&captureAttachment&&!unit;
-   return{...definition,...(pending?{nativeAttachmentPending:true as const}:{}),...(request.nativeUnitProtocol==='1'?{nativeClocks:{version:1 as const,stateClocks:unit?.stateClocks??{},partClocks:Object.fromEntries(unit?.parts.map(part=>[part.id,part.ts])??[])}}:{}),state:unit?.state??{},dataParts:unit?.parts.map(part=>[part.id,part.content] as [string,string|null])??[],unitResponseType:unit?.parts.at(-1)?.responseType??''};
+   return{...definition,...(pending?{nativeAttachmentPending:true as const}:{}),...(request.nativeUnitProtocol==='1'?{nativeClocks:{version:1 as const,stateClocks:unit?.stateClocks??{},partClocks:Object.fromEntries(unit?.parts.map(part=>[part.id,part.ts])??[])}}:{}),state:unit?.state??{},dataParts:unit ? nativeDataParts(unit) : [],unitResponseType:unit ? nativeResponseType(unit) ?? '' : ''};
   },
   async patchState(request){const{value}=await scope(request);value.delivery=originalUnitDelivery({id:request.deliveryId,kind:'state',scope:value,unitName:request.unitName,body:request.body,now:input.now});await input.repository.mutateOriginalUnit(value,previous=>{const{unit,entries}=patchOriginalUnitState(value,previous,request.body),timestamp=input.now();return{unit,logs:entries.map(entry=>log(value,unit,entry.key,entry.content as string,entry.timeStamp,timestamp))};});},
   async putResponse(request){const{value}=await scope(request);value.delivery=originalUnitDelivery({id:request.deliveryId,kind:'response',scope:value,unitName:request.unitName,body:request.body,now:input.now});await input.repository.mutateOriginalUnit(value,previous=>({unit:patchOriginalUnitParts(previous,request.body),logs:[]}));},

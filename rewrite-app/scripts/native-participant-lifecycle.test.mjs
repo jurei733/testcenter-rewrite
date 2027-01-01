@@ -1029,10 +1029,10 @@ async function heldTestState(t) {
  };
  await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));
  await client.prepareJournals(true);
- const write=n=>{
+ const write=(n,dispatch='ordered')=>{
   const entries=[{key:'CURRENT_UNIT_ID',content:'Unit '+n,timeStamp:n}];
   client.captureTestState(entries);
-  return client.testWrite('state','1',entries);
+  return client.testWrite('state','1',entries,false,dispatch);
  };
  return {client,storage:f.storage,sent,replies,logs,write,attempts};
 }
@@ -1482,7 +1482,13 @@ test('the initial native capture frame is mounted sandboxed and revealed only on
    const frame={contentWindow:f.source,style:{visibility:''},srcdoc:'',isConnected:false,
     setAttribute:(name,value)=>{attrs[name]=value;},remove(){this.isConnected=false;}};
    Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:name=>{assert.equal(name,'iframe');return frame;}}});
-   f.host.iFrameHostElement={nativeElement:{appendChild:node=>{assert.equal(node,frame);node.isConnected=true;}}};
+   f.host.iFrameHostElement={nativeElement:{appendChild:node=>{
+    assert.equal(node,frame);
+    assert.equal(attrs.srcdoc,'<main>Capture</main>');
+    assert.equal(attrs.referrerpolicy,'no-referrer');
+    assert.doesNotMatch(attrs.sandbox,/allow-same-origin/u);
+    node.isConnected=true;
+   }}};
    f.host.prepareIframe({html:'<main>Capture</main>',restoresAuthoredPageIds:false});
    assert.equal(attrs.srcdoc,'<main>Capture</main>');
    assert.match(attrs.sandbox,/allow-scripts/u);assert.doesNotMatch(attrs.sandbox,/allow-same-origin/u);
@@ -2720,4 +2726,94 @@ test('adaptive variables accept equivalent IQB JSON formatting and escaped ident
   } finally {
     finish();
   }
+});
+
+test('navigation starts an ordered Test-state save before the next mount without flushing answers', () => {
+  const {controller, calls, capturedTestStates, requests, finish} = nativeBuffers();
+  try {
+    controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'A');
+    assert.equal(calls.length, 0);
+    controller.bufferClosed$.next('departure');
+    controller.addToTestStateBuffer('FOCUS', 'HAS');
+    controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'B');
+    controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'B');
+    controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'A');
+    assert.deepEqual(calls.map(([kind, patch]) => [kind, patch.state.map(row => row.content)]),
+      [['testState', ['A']], ['testState', ['HAS', 'B']], ['testState', ['A']]]);
+    assert.deepEqual(calls.flatMap(([, patch]) => patch.state), capturedTestStates.flat());
+    assert.equal(controller.pendingSaves.size, 3);
+    requests.testState.next(null);
+    requests.testState.complete();
+    assert.equal(controller.pendingSaves.size, 0);
+  } finally { finish(); }
+});
+
+test('navigation observes synchronous receipts without a timer while saved barriers keep their turn', async t => {
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']});
+  const f = nativeBuffers();
+  try {
+    const emitted = [];
+    const subscription = f.controller.bufferClosed$.subscribe(id => emitted.push(id.split(':')[0]));
+    const move = f.controller.closeAllBuffers('navigate');
+    assert.deepEqual(emitted, []);
+    assert.equal(await move, f.controller.navigation$.getValue());
+    assert.deepEqual(emitted, ['navigate']);
+    const save = f.controller.closeAllBuffers('terminate', 'saved');
+    await Promise.resolve();
+    assert.deepEqual(emitted, ['navigate']);
+    t.mock.timers.tick(1);
+    await save;
+    assert.deepEqual(emitted, ['navigate', 'terminate']);
+    subscription.unsubscribe();
+  } finally { f.finish(); }
+});
+
+test('a fast return sends the next position while its committed predecessor receipt is delayed', async t => {
+  const {storage, sent, replies, write} = await heldTestState(t);
+  const first = rx.firstValueFrom(write(1, 'position'));
+  const second = rx.firstValueFrom(write(2, 'position'));
+  await turn();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].base.previousDeliveryId, sent[0].id);
+  replies[1](stateAck());
+  await second;
+  assert.ok(storage.length, 'the earlier position must retain its own receipt');
+  replies[0](stateAck());
+  await first;
+  assert.equal(storage.length, 0);
+});
+
+test('a position sent before its dependency commits waits before retrying the same packet', async t => {
+  const {storage, sent, replies, write, attempts} = await heldTestState(t);
+  const first = rx.firstValueFrom(write(1, 'position'));
+  const second = rx.firstValueFrom(write(2, 'position'));
+  await turn();
+  replies[1](new Response('', {status: 425}));
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(sent.length, 2);
+  const retry = rx.firstValueFrom(attempts.pipe(ops.timeout(3000)));
+  replies[0](stateAck());
+  await first;
+  assert.equal(await retry, 3);
+  assert.deepEqual(sent[2], sent[1]);
+  replies[2](stateAck());
+  await second;
+  assert.equal(storage.length, 0);
+});
+
+test('mixed controller state stays ordered alongside in-flight positions', async t => {
+  const {client, sent, replies, write} = await heldTestState(t);
+  const first = rx.firstValueFrom(write(1, 'position'));
+  const entries = [{key: 'CURRENT_UNIT_ID', content: 'next', timeStamp: 2},
+    {key: 'FOCUS', content: 'HAS', timeStamp: 3}];
+  client.captureTestState(entries);
+  const second = rx.firstValueFrom(client.testWrite('state', '1', entries, false, 'position'));
+  await turn();
+  assert.equal(sent.length, 1);
+  replies[0](stateAck());
+  await first;
+  await turn();
+  assert.deepEqual(sent[1].body, entries);
+  replies[1](stateAck());
+  await second;
 });

@@ -163,13 +163,15 @@ export function validateStudyProgress(prefix, {opened, saved, units}, totals, st
   assert.deepEqual(details, saved ? {[groupName]: rows} : [], 'Incorrect sample detail rows or order');
 }
 
-async function runStudy(base, password, version, prefix, fixture, reference, next) {
+export async function runStudy(base, password, version, prefix, fixture, reference, next, negotiateLoginMode = false) {
+  base = localApi(base);
   const steps = Object.create(null);
   const started = Date.now();
   const request = async (label, path, method, status, token, body, accept) => {
     const form = body instanceof FormData;
     const response = await fetch(base + path, {redirect: 'error', signal: AbortSignal.timeout(60000), method,
       headers: {...(token ? {AuthToken: token} : {}), ...(accept ? {Accept: accept} : {}),
+        ...(!reference && negotiateLoginMode && path.startsWith('/session/') ? {'X-Testcenter-Client-Version': '19.2+'} : {}),
         ...(body && !form ? {'Content-Type': 'application/json'} : {})},
       body: form ? body : JSON.stringify(body)});
     assert.equal(response.status, status, label);

@@ -1325,6 +1325,45 @@ import { loadWebModule } from './test-web-module.mjs';
 
 const controllerRoot = new URL('../apps/web/src/app/native-participant/test-controller/', import.meta.url);
 
+test('unit completeness reports ordered reasons per direction with independent testlet overrides', async () => {
+ const {createService} = await loadController({timer: () => NEVER, originalUiVersion: () => '19.2'});
+ const controller = createService();
+ const presentation = 'presentationIncomplete', response = 'responsesIncomplete';
+ const check = (config, state, denyNavigationOnIncomplete, locks = {}) => {
+  controller.booklet = config ? {config: Object.freeze(config)} : undefined;
+  const unit = Object.freeze({
+   state: Object.freeze(state),
+   parent: {locked: locks.parent, restrictions: {denyNavigationOnIncomplete}},
+   lockedAfterLeaving: locks.unit
+  });
+  return ['forward', 'backward'].map(direction => controller.checkCompleteness(unit, direction));
+ };
+ try {
+  const incomplete = {PRESENTATION_PROGRESS: 'some', RESPONSE_PROGRESS: 'none'};
+  const both = [presentation, response];
+  for (const [level, expected] of [['OFF', [[], []]], ['ON', [both, []]], ['ALWAYS', [both, both]]]) {
+   const config = {force_presentation_complete: level, force_response_complete: level};
+   assert.deepEqual(check(config, incomplete), expected);
+   assert.deepEqual(check(config, {PRESENTATION_PROGRESS: 'complete', RESPONSE_PROGRESS: 'complete'}), [[], []]);
+   assert.deepEqual(check(config, incomplete, {presentation: 'OFF', response: 'OFF'}), [[], []]);
+  }
+  const always = {force_presentation_complete: 'ALWAYS', force_response_complete: 'ALWAYS'};
+  assert.deepEqual(check(always, {}), [[presentation], [presentation]]);
+  assert.deepEqual(check(always, {PRESENTATION_PROGRESS: 'complete', RESPONSE_PROGRESS: 'some'}),
+   [[response], [response]]);
+  assert.deepEqual(check(always, {PRESENTATION_PROGRESS: 'complete-and-valid', RESPONSE_PROGRESS: 'complete-and-valid'}),
+   [[presentation], [presentation]]);
+  assert.deepEqual(check(always, incomplete, {response: 'ON'}), [both, [presentation]]);
+  assert.deepEqual(check(undefined, incomplete, {presentation: 'ON', response: 'ALWAYS'}), [both, [response]]);
+  assert.deepEqual(check(undefined, incomplete), [[], []]);
+  for (const locks of [{unit: true}, {parent: {by: 'time'}}]) {
+   assert.deepEqual(check(always, incomplete, undefined, locks), [[], []]);
+  }
+ } finally {
+  controller.ngOnDestroy();
+ }
+});
+
 test('player commands select the existing buffer reasons and aliases stay direct', async () => {
  const { resolveUnitNavigation } = await loadWebModule(controllerRoot, 'util/unit-navigation.util');
  const { UnitNavigationTarget } = await loadWebModule(controllerRoot, 'interfaces/test-controller.interfaces');

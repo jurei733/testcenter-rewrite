@@ -63,3 +63,93 @@ test('server writes and browser recovery agree per answer part, independently of
   assert.deepEqual(wire, before);
  }
 });
+
+test('state clocks start at zero and accept only strictly newer per-key updates on write and recovery', () => {
+  const input = {
+    testRunId: 'run', participantSessionId: 'person', tenantId: 'tenant', workspaceId: 'workspace',
+    contentReleaseId: 'release', unitName: 'unit'
+  };
+  const initial = createOriginalUnitRecord(input, 'ORIGINAL');
+  const body = {newState: [
+    {key: 'zero', content: 'ignored', timeStamp: 0},
+    {key: 'negative', content: 'ignored', timeStamp: -1},
+    {key: 'answer', content: 'old', timeStamp: 1},
+    {key: 'answer', content: 'accepted', timeStamp: 2},
+    {key: 'answer', content: 'tie', timeStamp: 2},
+    {key: 'answer', content: 'older', timeStamp: 1}
+  ]};
+  const {unit} = patchOriginalUnitState(input, initial, body);
+  assert.equal(initial.stateInitialized, false);
+  assert.equal(unit.stateInitialized, true);
+  assert.deepEqual(unit.state, {answer: 'accepted'});
+  assert.deepEqual(unit.stateClocks, {zero: 0, negative: 0, answer: 2});
+  const wire = {state: {}, dataParts: {}, nativeClocks: {version: 1, stateClocks: {}, partClocks: {}}};
+  assert.deepEqual(restore(wire, [entry('state', body)], 'ORIGINAL').state, unit.state);
+});
+
+const {listDetailedResponsesForWorkspace} = await import(
+  '../packages/application/dist/packages/application/src/reporting/workspace-responses.js'
+);
+
+async function detailedResponses({unitKey, duplicate = false, foreign = false, distinct = false} = {}) {
+  const workspace = {tenantId: 'tenant', workspaceId: 'workspace'};
+  const person = {...workspace, participantSessionId: 'person', contentReleaseId: 'release', loginKey: 'login'};
+  const run = {...person, testRunId: 'run', bookletKey: 'book', status: 'running',
+    unitResponses: {'z': 'legacy only', 'task': 'previous', 'b': 'prior', 'c': 'retained'}};
+  const record = unitName => createOriginalUnitRecord({...run, unitName}, 'AUTHORED');
+  const native = unitName => patchOriginalUnitParts(record(unitName), {
+    timeStamp: 3, dataParts: {text: 'new answer', empty: null, literal: 'null'}, responseType: 'native'
+  });
+  const units = [native('Task'), {...native('b'), unknownHistory: true}, record('c')];
+  if (duplicate) units.push(native('TASK'));
+  if (foreign) units[0].workspaceId = 'another';
+  const unitEntries = (distinct ? ['task', 'Task'] : ['TASK']).map(unitKey => ({unitKey}));
+  const repository = {
+    async listParticipantSessionsByWorkspace() { return [person]; },
+    async listParticipantRosterEntriesByWorkspace() { return []; },
+    async listTestRunsByWorkspace() { return [run]; },
+    async listOriginalUnitsByWorkspace(tenant, workspace, ids, options) {
+      assert.deepEqual([tenant, workspace, ids, options], ['tenant', 'workspace', ['run'], {includeLegacyAttachmentParts: true}]);
+      return units;
+    },
+    async getContentReleaseById(id) {
+      assert.equal(id, 'release');
+      return {...workspace, runtimeSnapshot: {bookletEntries: [{bookletKey: 'book', unitEntries}]}};
+    }
+  };
+  const before = structuredClone({run, units});
+  try {
+    return await listDetailedResponsesForWorkspace(repository, workspace, {
+      tenantKey: 't', workspaceKey: 'w', unitKey
+    }, async release => release);
+  } finally {
+    assert.deepEqual({run, units}, before, 'A read must not rewrite either response model');
+  }
+}
+
+test('the result list projects both models once, including state-only and unknown history', async () => {
+  const rows = await detailedResponses();
+  assert.deepEqual(rows.map(row => row.unitKey), ['b', 'c', 'TASK', 'z']);
+  assert.deepEqual([rows[0].response, rows[1].response, rows[3].response], ['prior', 'retained', 'legacy only']);
+  const response = JSON.parse(rows[2].response);
+  assert.equal(response.kind, 'verona_unit_state');
+  // Serialized parts use strings. Their type map preserves JSON null vs literal text.
+  assert.deepEqual(response.unitState.dataParts, {text: 'new answer', empty: 'null', literal: 'null'});
+  assert.deepEqual(response.dataPartValueTypes, {text: 'string', empty: 'json', literal: 'string'});
+  assert.equal(response.unitState.unitStateDataType, 'native');
+  assert.equal(rows[2].responseLength, rows[2].response.length);
+  for (const key of ['task', 'TASK']) {
+    const filtered = await detailedResponses({unitKey: key});
+    assert.deepEqual(filtered, [{...rows[2], unitKey: key}]);
+  }
+  assert.deepEqual(await detailedResponses({unitKey: 'absent'}), []);
+  const separate = await detailedResponses({distinct: true});
+  assert.equal(separate.find(row => row.unitKey === 'task').response, 'previous');
+  assert.equal(separate.find(row => row.unitKey === 'Task').response, rows[2].response);
+});
+
+test('a duplicate canonical Unit or a foreign parent cannot publish a misleading result', async () => {
+  await assert.rejects(detailedResponses({duplicate: true}),
+    error => error.statusCode === 409 && error.errorCode === 'original_unit_ambiguous');
+  await assert.rejects(detailedResponses({foreign: true}), error => error.statusCode === 409);
+});

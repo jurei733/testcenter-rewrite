@@ -1,7 +1,7 @@
 import { ChangeDetectorRef,Component, inject, type OnInit } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import type { AppError } from '../../../app.interfaces';
-import { TestControllerService } from '../../../test-controller/services/test-controller.service';
+import { NATIVE_ERROR_DIALOG_CONTROLLER } from '../../../native-tokens';
 import { MainDataService } from '../../services/maindata/maindata.service';
 import { MAT_DIALOG_DATA, MatDialogActions, MatDialogContent, MatDialogTitle } from '@angular/material/dialog';
 import { distinctUntilChanged, Subscription } from 'rxjs';
@@ -192,7 +192,7 @@ export class ErrorDialogComponent implements OnInit {
   private readonly detector=inject(ChangeDetectorRef);
   private readonly data = inject<string | TerminalErrorDialogData | null>(MAT_DIALOG_DATA);
   protected readonly terminal = typeof this.data === 'object' && this.data !== null ? this.data : undefined;
-  private readonly tcs = this.terminal ? undefined : inject(TestControllerService);
+  private readonly tcs = this.terminal ? undefined : inject(NATIVE_ERROR_DIALOG_CONTROLLER);
   private readonly mainDataService = this.terminal ? undefined : inject(MainDataService);
   protected readonly unsecured$ = this.mainDataService?.http.unitStorageUnsecured$;
   protected readonly pendingState$ = this.mainDataService?.http.tabTestPending$;

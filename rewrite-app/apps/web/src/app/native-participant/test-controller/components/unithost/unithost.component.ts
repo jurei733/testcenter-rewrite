@@ -584,11 +584,13 @@ export class UnithostComponent implements OnInit, OnDestroy {
     this.iFrameItemplayer.setAttribute('sandbox','allow-scripts allow-forms allow-modals allow-downloads allow-popups');
     this.iFrameItemplayer.setAttribute('referrerpolicy','no-referrer');
     this.iFrameItemplayer.setAttribute('title',this.tcs.currentUnit.label);
+    // Attach the sandboxed document in one step. The channel binds to the
+    // connected frame before the browser can deliver its ready message.
+    this.iFrameItemplayer.setAttribute('srcdoc', player.html);
     this.iFrameHostElement.nativeElement.appendChild(this.iFrameItemplayer);
     const unit=this.tcs.currentUnit;
     this.playerLease = this.apiService.channel.bind(this.iFrameItemplayer, unit.alias,
       () => !this.destroyed && this.tcs.currentUnit === unit, player);
-    this.iFrameItemplayer.setAttribute('srcdoc', player.html);
   }
 
   private simplePageId(value: string | number | null | undefined): string | undefined {

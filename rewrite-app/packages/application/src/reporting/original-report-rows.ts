@@ -1,4 +1,4 @@
-import { parseVeronaUnitResponse } from "@testcenter-rewrite-app/contracts";
+import { legacyReportAnswer, nativeReportAnswer, nativeReportState } from "./unit-response.js";
 import {
   compareParticipantTestLogTimestamps,
   exactParticipantTestLogTimestamp
@@ -20,7 +20,7 @@ import { createOriginalReportTextComparator } from "../original-report-collation
 import { formatOriginalParticipantLogEntry, formatOriginalReportCsv } from "../original-report-csv.js";
 import { selectOriginalSavedUnitKeys } from "../original-saved-unit-projection.js";
 import {
-  formatOriginalUnitStateReport,
+  type OriginalResponseReportRecord,
   originalReviewReportCategoryKeys,
   projectOriginalReviewReportRows
 } from "../original-workspace-report-wire.js";
@@ -29,22 +29,6 @@ import type { PreparedOriginalWorkspaceReviews } from "../original-workspace-rep
 import { normalizeTestRun } from "../participant-run-projection.js";
 import { buildWorkspaceReviewListItems } from "../review-export.js";
 import { listParticipantTestLogsForWorkspace } from "./workspace-logs.js";
-
-type OriginalResponseReportRow = {
-  groupname: string;
-  loginname: string;
-  code: string;
-  bookletname: string;
-  unitname: string;
-  originalUnitId: string;
-  responses: Array<{
-    id: string;
-    content: string | null;
-    ts: number;
-    responseType: string;
-  }>;
-  laststate: string | null;
-};
 
 type OriginalLogReportRow = {
   groupname: string;
@@ -112,7 +96,7 @@ export const buildOriginalResponseReportRows = (input: {
   activityEvents: WorkspaceActivityEvent[];
   groupKeys: string[];
   nativeUnits: import("@testcenter-rewrite-app/domain").OriginalNativeUnit[];
-}): OriginalResponseReportRow[] => {
+}): OriginalResponseReportRecord[] => {
   const nativeCompare=input.nativeUnits.length?createOriginalReportTextComparator():null;
   const sessionsById = new Map(
     input.participantSessions.map(session => [session.participantSessionId, session])
@@ -148,14 +132,14 @@ export const buildOriginalResponseReportRows = (input: {
       return [...(savedUnits.get(testRun.testRunId) ?? [])].map(unitKey => {
         const native = nativeByRun.get(testRun.testRunId)?.find(unit => archiveUnitNamesEqual(unit.unitName, unitKey));
         if (native) {
-          if (!Object.keys(native.state).length && !Object.keys(native.stateClocks).length && native.stateInitialized === undefined) throw new FirstSliceError(409, "original_unit_history_unknown", "The historical native Unit state initialization is unavailable.");
+          const state = nativeReportState(native);
+          if (state === undefined) throw new FirstSliceError(409, "original_unit_history_unknown", "The historical native Unit state initialization is unavailable.");
           return {
           groupname:participantSession.groupKey, loginname:participantSession.originalLoginKey ?? participantSession.loginKey,
           code:participantSession.originalNameSuffix ?? participantSession.participantCode ?? "",
           bookletname:testRun.originalResultState?.bookletName ?? testRun.bookletAssignmentKey ?? testRun.bookletKey,
           unitname:native.unitName, originalUnitId:native.originalUnitId,
-          responses:[...native.parts].sort((a,b)=>nativeCompare!(a.id,b.id)).map(part => ({...part})),
-          laststate:Object.keys(native.state).length || Object.keys(native.stateClocks).length || native.stateInitialized === true ? formatOriginalUnitStateReport(native.state) : null
+          ...nativeReportAnswer(native, state, nativeCompare!)
           };
         }
         const response = Object.hasOwn(testRun.unitResponses, unitKey) ? testRun.unitResponses[unitKey] : undefined;
@@ -164,22 +148,6 @@ export const buildOriginalResponseReportRows = (input: {
           testRun,
           unitKey
         });
-        const veronaResponse = response === undefined ? null : parseVeronaUnitResponse(response);
-        const responseType = String(
-          veronaResponse?.unitState.unitStateDataType ?? ""
-        );
-        const responses = veronaResponse
-          ? Object.entries(veronaResponse.unitState.dataParts ?? {}).map(
-              ([id, content]) => ({ id, content, ts: timestamp, responseType })
-            )
-          : response === undefined ? [] : [{ id: "all", content: response, ts: timestamp, responseType: "" }];
-        const lastState = veronaResponse
-          ? Object.fromEntries(
-              Object.entries(veronaResponse.unitState).filter(
-                ([key]) => key !== "dataParts"
-              )
-            )
-          : null;
         return {
           groupname: participantSession.groupKey,
           loginname: participantSession.loginKey,
@@ -187,11 +155,7 @@ export const buildOriginalResponseReportRows = (input: {
           bookletname: testRun.bookletAssignmentKey ?? testRun.bookletKey,
           unitname: unitKey,
           originalUnitId: unit.originalUnitId,
-          responses,
-          laststate:
-            lastState && Object.keys(lastState).length > 0
-              ? JSON.stringify(lastState)
-              : response === undefined ? null : ""
+          ...legacyReportAnswer(response, timestamp)
         };
       });
     })

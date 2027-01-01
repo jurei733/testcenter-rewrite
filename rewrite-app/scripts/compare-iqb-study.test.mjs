@@ -7,6 +7,27 @@ import {compareProfileObservations} from './compare-iqb-browser-profiles.mjs';
 import {verifyCommandDownload} from './compare-iqb-browser-reports.mjs';
 import {compareMonitorCommands} from './compare-iqb-browser-commands.mjs';
 import {reusePrimaryGroup, verifyGroupDetails} from './compare-iqb-group-reuse.mjs';
+import {checkSessionNegotiation} from './compare-iqb-snapshot.mjs';
+
+test('IQB snapshot client negotiation admits exactly the six known omissions and no changed fields', () => {
+  const sessions = Object.fromEntries([
+    ['test', 'run-hot-return'], ['test-person', 'run-hot-return'], ['test-study-monitor', 'monitor-study'],
+    ['test-group-monitor', 'monitor-group'], ['test-review', 'run-review'], ['test-trial', 'run-trial']
+  ].map(([name, loginMode]) => ['auth-' + name, {status: 200, value: {loginMode, flags: []}}]));
+  const original = {...sessions, results: {status: 200, value: ['saved']}};
+  const client = structuredClone(original);
+  assert.equal(checkSessionNegotiation(original, client, true).identical, 7);
+  assert.throws(() => checkSessionNegotiation(original, client, false));
+  for (const step of Object.keys(sessions)) delete client[step].value.loginMode;
+  assert.equal(checkSessionNegotiation(original, client, false).identical, 1);
+  assert.throws(() => checkSessionNegotiation(original, client, true));
+  client.results.value = [];
+  assert.throws(() => checkSessionNegotiation(original, client, false));
+  const other = structuredClone(original);
+  other['auth-test'].value.loginMode = 'run-trial';
+  assert.throws(() => checkSessionNegotiation(original, other, true));
+  assert.equal(original['auth-test'].value.loginMode, 'run-hot-return');
+});
 
 test('a participant reload confirms at most one unload prompt and never accepts another dialog', async () => {
   const page = new EventEmitter();

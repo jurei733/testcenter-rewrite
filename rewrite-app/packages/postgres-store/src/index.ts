@@ -1,3 +1,4 @@
+import { originalUnitsFromRows, originalUnitRunIds } from "../../store-shared/src/original-units.js";
 import {workspaceFileVersionMigration, readWorkspaceFileVersion} from './workspace-file-version.js';
 import { testRunFromRow, booleanFlag } from "../../store-shared/src/test-run.js";
 import { rosterEntryFromRow } from "../../store-shared/src/participant-roster.js";
@@ -3684,7 +3685,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         const {rows} = testRunIds
           ? await client.query(sql + ' AND test_run_id = ANY($3::text[])', [tenantId, workspaceId, testRunIds])
           : await client.query(sql, [tenantId, workspaceId]);
-        return rows.map(row => JSON.parse(String(row.unit_json)));
+        return originalUnitsFromRows(rows);
       };
       if (!options?.includeLegacyAttachmentParts) return read(pool);
       const client = await pool.connect();
@@ -3692,7 +3693,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
         const units = await read(client);
         const scope = {tenantId, workspaceId};
-        const runIds = [...new Set(units.map(unit => unit.testRunId))];
+        const runIds = originalUnitRunIds(units);
         const files = await readOriginalAttachmentMetadata(client, scope, runIds);
         const project = originalAttachmentHistoryProjector(scope, files,
           files.length ? await readOriginalAttachmentTestNumbers(client, scope, runIds) : []);

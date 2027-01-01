@@ -266,6 +266,26 @@ test('monitor commands stay hidden until the profile for the active group is rea
   f.params.next({'group-name':'A'});
   assert.equal(hiddenControls().size, 0);
 });
+test('compact and full monitor views keep pause and resume independent of layout and stale profile replies', t => {
+  const f = componentFixture();
+  t.after(() => f.component.ngOnDestroy());
+  const {hiddenControls} = f.component;
+  f.params.next({'group-name': 'A', 'profile-id': 'small'});
+  const previous = f.profiles.get('small');
+  previous.next(profile({view: 'small'}));
+  assert.equal(f.component.displayOptions.view, 'small');
+  assert.deepEqual([...hiddenControls()], []);
+  f.params.next({'group-name': 'A', 'profile-id': 'full'});
+  assert.equal(hiddenControls(), null);
+  f.profiles.get('full').next(profile({view: 'full', hiddenControls: 'pause'}));
+  previous.next(profile({view: 'small', hiddenControls: 'resume'}));
+  assert.equal(f.component.displayOptions.view, 'full');
+  assert.deepEqual([...hiddenControls()], ['pause']);
+  f.params.next({'group-name': 'A', 'profile-id': 'compact'});
+  f.profiles.get('compact').next(profile({view: 'small', hiddenControls: 'resume'}));
+  assert.deepEqual([...hiddenControls()], ['resume']);
+});
+
 test('a profile failure leaves the group disconnected and a later route can recover',()=>{
  const f=componentFixture();f.params.next({'group-name':'A','profile-id':'bad'});f.profiles.get('bad').error(Error('Owned failure'));assert.deepEqual(f.connected,[]);assert.equal(f.component.messages.at(-1).level,'error');f.params.next({'group-name':'B'});assert.deepEqual(f.connected,['B']);f.component.ngOnDestroy();
 });
@@ -717,6 +737,59 @@ test('access invalidation cancels an in-flight shared material request even with
  session.text=(...args)=>{signal=args[5];return wait.promise;};const service=new BookletService(backend);service.parseXml=()=>({species:'owned'});
  const subscription=service.getBooklet('BOOK').subscribe();subscription.unsubscribe();assert.equal(signal.aborted,false);controller.abort();assert.equal(signal.aborted,true);wait.resolve('Old XML');await settle();
 });
+test('monitor sorts in place by login, then ascending code and suffix even in reverse order', () => {
+  const {manager} = managerFixture();
+  const row = (testId, loginName, personLabel, code, nameSuffix) =>
+    ({data: {testId, loginName, personLabel, code, nameSuffix}});
+  const sessions = [
+    row('1', 'A', 'ZZ', 'B'), row('2', undefined, 'A', 'A', '2'),
+    row('3', 'A', 'XX', 'A', '1'), row('4', 'B', 'AA'), row('5'),
+    row('6', null, 'A'), row('7', 'A', 'YY', 'A', '1'), row('8', '', 'C')
+  ];
+  for (const [direction, order] of [
+    ['asc', '58637214'], ['desc', '46372158'], ['', '46372158']
+  ]) {
+    const input = sessions.slice();
+    const result = manager.sortSessions({active: 'personLabel', direction}, input);
+    assert.equal(result, input);
+    assert.equal(result.map(s => s.data.testId).join(''), order);
+    assert.equal(result.find(s => s.data.testId === '1'), sessions[0]);
+  }
+  // These labels collate equally, but represent distinct logins. Do not mix their codes.
+  const equalLabels = [row('a', '\u00e4', '', 'A'), row('b', 'a\u0308', '', 'Z')];
+  manager.sortSessions({active: 'personLabel', direction: 'asc'}, equalLabels);
+  assert.equal(equalLabels[0].data.testId, 'b');
+});
+
+test('monitor sorts by live selection, status, material, numeric time and text columns without extra passes', () => {
+  const {manager} = managerFixture();
+  const sessions = [
+    {data: {testId: '1', timestamp: 2, personId: 2, groupLabel: 'A', bookletName: 'X', testState: {}}, state: 'paused',
+      current: {ancestor: {blockId: 'B'}, unit: {label: 'A'}}},
+    {data: {testId: '2', timestamp: 10, personId: 10, groupLabel: 'A', bookletName: 'A', testState: {}}, state: 'connection_lost',
+      current: {ancestor: {blockId: 'A'}, unit: {label: 'B'}}},
+    {data: {testId: '3', timestamp: 2}, state: 'locked'}
+  ];
+  manager._checked = {'2': sessions[1]};
+  for (const [active, asc, desc] of [
+    ['timestamp', '132', '213'], ['personId', '213', '312'], ['testState', '123', '123'],
+    ['groupLabel', '123', '312'], ['bookletName', '213', '312'],
+    ['_checked', '213', '132'], ['_superState', '321', '123'],
+    ['_currentBlock', '213', '312'], ['_currentUnit', '123', '321']
+  ]) {
+    for (const [direction, expected] of [['asc', asc], ['desc', desc]]) {
+      const input = sessions.slice();
+      let calls = 0;
+      input.sort = function(compare) { calls++; return Array.prototype.sort.call(this, compare); };
+      const sorted = manager.sortSessions({active, direction}, input);
+      assert.equal(calls, 1);
+      assert.equal(sorted.map(s => s.data.testId).join(''), expected, active + ' ' + direction);
+    }
+  }
+  manager._checked = {'3': sessions[2]};
+  assert.equal(manager.sortSessions({active: '_checked', direction: 'asc'}, sessions)[0].data.testId, '3');
+});
+
 test('mixed, missing and obsolete Booklet-state values sort without killing the live monitor',()=>{
  const f=managerFixture();const state={id:'route',label:'Route',default:'a',options:{a:{label:'Alpha'},b:{label:'Beta'}}};
  const row=(id,states,values)=>({data:{testId:id},booklet:{states,species:'owned'},bookletStates:values});
@@ -961,6 +1034,7 @@ test('native monitor keeps seconds, the strict idle boundary and controller prio
     { testState, timestamp: (now - ageMs) / 1000 }, { error: 'missing-file' }
   ).state;
 
+  assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 299_999), 'connection_websocket');
   assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 300_000), 'connection_websocket');
   assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 300_001), 'idle');
   assert.equal(state({ CONNECTION: 'POLLING' }, NaN), 'connection_polling');

@@ -1,6 +1,6 @@
 import { MAX_SELECTED_RESULT_GROUPS } from "@testcenter-rewrite-app/contracts/original-group-results";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { FirstSliceRepository, WorkspaceUnitReader } from "./ports/repository-contracts.js";
 import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { readOriginalArchiveNativeUnits } from "./original-archive-native-units.js";
 import { projectOriginalGroupResults } from "./original-group-results.js";
@@ -19,14 +19,13 @@ import type { createWorkspaceFileRuntime } from "./workspace-file-runtime.js";
 import { requireWorkspace } from "./workspace-scope.js";
 
 export type WorkspaceResponseReadDependencies = {
-  repository: Pick<FirstSliceRepository,
+  repository: WorkspaceUnitReader & Pick<FirstSliceRepository,
     | "getContentReleaseById"
     | "getOriginalGroupResultInventory"
     | "getOriginalWorkspaceReportSnapshot"
     | "getTenantByKey"
     | "getWorkspaceByScope"
     | "listContentReleasesByWorkspace"
-    | "listOriginalUnitsByWorkspace"
     | "listParticipantRosterEntriesByWorkspace"
     | "listParticipantSessionsByWorkspace"
     | "listParticipantTestLogsByWorkspace"

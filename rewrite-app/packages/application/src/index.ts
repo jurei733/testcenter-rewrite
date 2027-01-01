@@ -180,7 +180,7 @@ export {prepareOriginalTestLock,lockOriginalTestCollection} from './original-tes
 export {assertOriginalTestLogInput,prepareOriginalTestLogs,appendOriginalTestLogCollection,formatOriginalTestLogEntry} from './original-test-log.js';
 export {formatOriginalUnitReadJson} from './original-unit.js';
 export type {OriginalUnitPort,OriginalUnitRead} from './original-unit.js';
-export {readOriginalUnitCollection,readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from './original-unit-collections.js';
+export {readWorkspaceUnitCollection,readOriginalUnitCollection,readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from './original-unit-collections.js';
 export {prepareOriginalAttachmentResponse, indexOriginalAttachmentFiles, originalAttachmentHistoryProjector, projectOriginalAttachmentHistory, type OriginalAttachmentFileMetadata, type OriginalAttachmentMutation} from './original-attachment-response.js';
 export {groupAttachmentStorageRunPrefixes} from './attachment-storage-id.js';
 export {originalUnitHistoryUnavailable,assertOriginalUnitParent,assertOriginalUnitInput,assertOriginalUnitRecord,originalUnitParentMatches,originalUnitRecordKey,selectOriginalUnitName,prepareOriginalUnitMutation,patchOriginalUnitState,patchOriginalUnitParts} from './original-unit-record.js';

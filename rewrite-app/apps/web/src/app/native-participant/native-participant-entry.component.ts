@@ -1,3 +1,7 @@
+// Keep the controller module and its synchronous dependencies in the
+// participant entry, as before the error dialog was decoupled. Only the
+// test route creates the run injector and its controller instance.
+import './test-controller/services/test-controller.service';
 import type {OriginalAccessSet} from '@testcenter-rewrite-app/contracts/original-session';
 import {NativeThemeContext} from '../native-theme-context.service';
 import {NativeAssetContext} from '../native-asset-context.service';

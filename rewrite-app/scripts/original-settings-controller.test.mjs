@@ -2,25 +2,33 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import ts from 'typescript';
+import {loadWebModule, withWebImports} from './test-web-module.mjs';
 import {productionApiRoutes} from '@testcenter-rewrite-app/contracts';
 import {defaultApplicationSettings} from '@testcenter-rewrite-app/domain';
-const load=(file,bindings={})=>{
- const ast=ts.createSourceFile(file,readFileSync(new URL('../apps/web/src/app/'+file,import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);
- const source=ast.statements.filter(n=>!ts.isImportDeclaration(n)).map(n=>n.getText(ast)).join('\n');const exports={};
- new Function('exports',...Object.keys(bindings),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(exports,...Object.values(bindings));return exports;
-};
-const textBytes=readFileSync(new URL('../apps/web/src/app/native-participant/shared/objects/custom-texts.json',import.meta.url));
-const customTextDefaults=JSON.parse(textBytes);
-const {nativeMonitorDefaultTexts}=load('native-monitor/native-monitor-default-texts.ts');
-const catalogFor=version=>load('original-settings-catalog.ts',{
- customTextDefaults,nativeMonitorDefaultTexts,originalUiVersion:()=>version
-}).originalSettingsCustomTextCatalog;
-const catalog=catalogFor('19.2');
-const {originalNoticeDefaults}=load('original-notice-defaults.ts');
-const {OriginalApplicationSettingsController:Controller,originalWarningExpiration,originalWarningDay,parseOriginalWarningDate}=load('original-application-settings-controller.ts',{
- productionApiRoutes,defaultApplicationSettings,originalSettingsCustomTextCatalog:catalog,originalNoticeDefaults
-});
+import {nativeAppConfigPatch} from '../packages/application/dist/packages/application/src/native-app-config.js';
+const web = new URL('../apps/web/src/app/', import.meta.url);
+const {nativeMonitorDefaultTexts} = await loadWebModule(web, 'native-monitor/native-monitor-default-texts');
+const {originalNoticeDefaults} = await loadWebModule(web, 'original-notice-defaults');
+const {OriginalApplicationSettingsController: Controller, originalWarningExpiration,
+  originalWarningDay, parseOriginalWarningDate} = await loadWebModule(web, 'original-application-settings-controller');
+const {originalSettingsCustomTextCatalog: catalog} = await loadWebModule(web, 'original-settings-catalog');
+const textBytes = readFileSync(new URL('native-participant/shared/objects/custom-texts.json', web));
+const customTextDefaults = JSON.parse(textBytes);
+
+// Load each document profile separately, as the shipped page does. Leave the
+// actual catalog, version lookup and warning expiration imports intact.
+async function catalogFor(version) {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const head = {querySelector: selector => selector === 'meta[name="testcenter-original-ui-version"]' ? {content: version} : null};
+  Object.defineProperty(globalThis, 'document', {value: {head}, configurable: true});
+  try {
+    const url = new URL('original-settings-catalog.ts?version=' + version, web);
+    return (await withWebImports(web, () => import(url.href))).originalSettingsCustomTextCatalog;
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'document', descriptor);
+    else delete globalThis.document;
+  }
+}
 const clone=v=>structuredClone(v),defer=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{resolve,promise};};
 const assignmentEditorPath=productionApiRoutes.admin.applicationAssets+'?includeAssignments=true';
 const assignmentSnapshot=server=>({items:[],applicationSettings:clone(server),assetAssignmentIds:{}});
@@ -33,15 +41,15 @@ const fixture=(handler)=>{
   return path===productionApiRoutes.admin.applicationAssets?{items:[]}:{applicationSettings:clone(server)};
  },()=>session.token,value=>accepted.push(value),()=>{},(...args)=>refreshes.push(args));return{controller,session,calls,accepted,server,refreshes};
 };
-test('the 19.2 settings editor retains all 127 upstream labels, defaults and their order',()=>{
+test('the 19.2 settings editor retains all 127 upstream labels, defaults and their order',async()=>{
  // definitions/testtaker/custom-texts.json at iqb-berlin/testcenter b6a9777.
  assert.equal(createHash('sha256').update(textBytes).digest('hex'),'d21bb253a789c48d1964578a37daa465fcb2bc3ffb336193c021d9ec72f87235');
  assert.equal(catalog.length,127);
- assert.deepEqual(catalogFor(undefined),catalog);
+ assert.deepEqual(await catalogFor(undefined),catalog);
  assert.deepEqual(catalog,Object.entries(customTextDefaults).map(([key,value])=>({key,label:value.label,defaultValue:value.defaultvalue,group:key.split('_')[0]})));
 });
-test('the 19.0 settings editor retains all 102 labels, defaults and the unlock warning in source order',()=>{
- const entries=catalogFor('19.0');
+test('the 19.0 settings editor retains all 102 labels, defaults and the unlock warning in source order',async()=>{
+ const entries=await catalogFor('19.0');
  // JSON of the projected entries in definitions/testtaker/custom-texts.json
  // at iqb-berlin/testcenter 19.0.0 (c35cff81383949b4664e0fdffa3ba1154d144d9d).
  assert.equal(entries.length,102);
@@ -52,7 +60,7 @@ test('the 19.0 settings editor retains all 102 labels, defaults and the unlock w
  assert.equal(entries.find(entry=>entry.key==='gm_col_personLabel').defaultValue,'Teilnehmer');
  assert.equal(catalog.some(entry=>entry.key===key),false);
  assert.equal(catalog.find(entry=>entry.key==='gm_col_personLabel').defaultValue,'Login');
- assert.deepEqual(catalogFor('19.2'),catalog);
+ assert.deepEqual(await catalogFor('19.2'),catalog);
 });
 test('separate custom-text save preserves the latest title, warning, unknown overrides and unsaved general fields',async()=>{
  const f=fixture();await f.controller.connect('owned');f.controller.general.appTitle='Unsaved local';
@@ -129,6 +137,41 @@ test('a warning text edit keeps the stored minute and second, and only an edited
  assert.equal(await f.controller.saveGeneral(),true);
  assert.deepEqual(f.calls.at(-1).body,{globalWarningExpiresAt:null});
 });
+test('saving the real form sends midnight for an empty hour and keeps explicit 00 and 23 local', async () => {
+  for (const [hour, expected] of [['', 0], ['00', 0], ['23', 23]]) {
+    const f = fixture();
+    await f.controller.connect('owned');
+    f.controller.general.warningDay = '2099-12-28';
+    f.controller.general.warningHour = hour;
+    assert.equal(await f.controller.saveGeneral(), true);
+    assert.deepEqual(f.calls.filter(call => call.method === 'PATCH').map(call => call.body),
+      [{globalWarningExpiresAt: new Date(2099, 11, 28, expected).toISOString()}]);
+    assert.equal(f.controller.general.warningHour, String(expected).padStart(2, '0'));
+    assert.equal(f.controller.generalDirty, false);
+  }
+});
+
+test('native warning hour distinguishes omission, empty input, clearing, DST and precise echoes', () => {
+  const expiry = (day, hour, previous = null) =>
+    nativeAppConfigPatch({globalWarningExpiredDay: day, globalWarningExpiredHour: hour},
+      {...defaultApplicationSettings, globalWarningExpiresAt: previous}, 'Europe/Berlin').globalWarningExpiresAt;
+  const previous = '2026-10-25T00:31:14.123Z';
+  assert.equal(expiry(undefined, undefined, previous), undefined);
+  assert.equal(expiry('2026-10-25T00:00:00', '02', previous), undefined);
+  assert.equal(expiry('2026-11-02', undefined, previous), '2026-11-02T01:00:00.000Z');
+  for (const h of [null, '', '0', '00']) {
+    assert.equal(expiry('2026-11-02', h, previous), '2026-11-01T23:00:00.000Z');
+  }
+  assert.equal(expiry('2026-11-02', ''), '2026-11-01T23:00:00.000Z');
+  assert.equal(expiry('2026-11-02', undefined), '2026-11-01T23:00:00.000Z');
+  assert.equal(expiry('2026-07-12', '23'), '2026-07-12T21:00:00.000Z');
+  assert.equal(expiry('', '13', previous), null);
+  assert.equal(expiry(null, undefined, previous), null);
+  const invalid = {statusCode: 400, errorCode: 'application_warning_expiration_invalid'};
+  assert.throws(() => expiry('2026-03-29', '02'), invalid);
+  for (const hour of ['24', ' ', -1, 0, '00:00']) assert.throws(() => expiry('2026-11-02', hour), invalid);
+});
+
 test('editing a configured notice and clearing it are explicit patch operations',async()=>{
  const f=fixture();
  f.server.legalNoticeHtml='<p>Owned notice</p>';

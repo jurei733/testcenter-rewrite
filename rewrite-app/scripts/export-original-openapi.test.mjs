@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { checkSnapshot } from "./compare-iqb-api.mjs";
 import { mergeSpecs } from "./export-original-openapi.mjs";
 
 const parts = ["components.spec.yml", `openapi: 3.0.0
@@ -74,4 +75,20 @@ test("Original OpenAPI CLI emits no document on a mismatched release", t => {
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /specifications differ/);
+});
+
+test("the upstream diff accepts only the known base URL removal and optional login mode", () => {
+  function spec(properties, required, example, session) {
+    const media = {schema: {properties, required}, example};
+    const get = {responses: {200: {content: {"application/json": media}}}};
+    return {paths: {"/system/config": {get}}, components: {schemas: {session}}};
+  }
+  const original = spec({baseUrl: {type: "string"}}, ["baseUrl"], {baseUrl: "local"}, {properties: {}});
+  const later = spec({}, [], {}, {properties: {loginMode: {type: "string", nullable: true}}});
+  checkSnapshot(original, later);
+  const extra = structuredClone(later);
+  extra.paths["/unknown"] = {post: {}};
+  assert.throws(() => checkSnapshot(original, extra), /Review additional upstream changes/);
+  later.components.schemas.session.required = ["loginMode"];
+  assert.throws(() => checkSnapshot(original, later));
 });

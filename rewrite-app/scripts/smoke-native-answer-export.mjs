@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {on} from 'node:events';
+import {parseArgs} from 'node:util';
+import {checkStoredResponse, checkReopenedPlayer} from './native-answer-snapshot.mjs';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {
@@ -8,7 +10,7 @@ import {
 import {publishOriginalSample, similarBooklet, tenantKey, workspaceKey} from './original-sample-fixture.mjs';
 import {checkAnswer, confirmedRows} from './native-answer-export.mjs';
 
-const modes = ['visible', 'return', 'confirmed', 'unsent', 'sent', 'untouched'];
+const standardModes = ['visible', 'return', 'confirmed', 'unsent', 'sent', 'untouched'];
 const group = 'OWNED.EXPORT';
 const booklet = similarBooklet.bookletKey;
 const [first, second] = similarBooklet.unitKeys;
@@ -67,9 +69,9 @@ async function editAndConfirm(page, input, path, value) {
   assert.equal(await response.finished(), null);
 }
 
-async function sendWithoutConfirmation(server, input, path, value) {
+async function sendWithoutConfirmation(server, input, path, value, observeRetry) {
   const messages = on(server, 'message', {signal: AbortSignal.timeout(20000)});
-  server.send({nativeStallAnswer: path});
+  server.send({nativeStallAnswer: path, observeRetry});
   for await (const [message] of messages) {
     if (message.nativeAnswerReady === path) {
       await input.fill(value);
@@ -78,6 +80,30 @@ async function sendWithoutConfirmation(server, input, path, value) {
     if (message.nativeAnswerReceived === path) return;
   }
   assert.fail('The server did not receive the changed answer.');
+}
+
+async function closeAndVerifyRetry(context, server, path) {
+  const events = on(server, 'message', {signal: AbortSignal.timeout(20000)});
+  try {
+    await context.close();
+    for await (const [message] of events) {
+      if (message.nativeAnswerRetried !== path) continue;
+      assert.equal(message.status, 201);
+      return;
+    }
+    assert.fail('The server did not finish the retry while closing the page.');
+  } finally {
+    await events.return();
+  }
+}
+
+async function drainUnitWrites(server, tag, quietMs = 0) {
+  const events = on(server, 'message', {signal: AbortSignal.timeout(20000)});
+  server.send({nativeDrainUnits: tag, quietMs});
+  for await (const [message] of events) {
+    if (message.nativeUnitDrained === tag) return message.unitSequence;
+  }
+  assert.fail('Cannot compare exports until the closed tab’s writes have completed.');
 }
 
 async function closeAt({browser, base, password, server}, mode) {
@@ -89,6 +115,7 @@ async function closeAt({browser, base, password, server}, mode) {
   const input = frame.locator(field);
   const initial = 'initial-' + mode;
   const changed = 'changed-' + mode;
+  let retryPath;
   try {
     const {id} = await launchOwnedNativeParticipant(page, base, user(mode), password, booklet);
     const path = '/test/' + id + '/unit/';
@@ -96,9 +123,18 @@ async function closeAt({browser, base, password, server}, mode) {
     await by('page-navigation-forward').click();
     await input.waitFor();
     if (mode !== 'untouched') await editAndConfirm(page, input, path + first, initial);
-    if (mode === 'sent') {
-      await sendWithoutConfirmation(server, input, path + first + '/response', changed);
+    if (mode === 'sent' || mode === 'retry') {
+      const route = path + first + '/response';
+      await sendWithoutConfirmation(server, input, route, changed, mode === 'retry');
+      // The first attempt is in flight. Prevent a final WebKit retry from
+      // turning the interrupted-write case into a successful save.
+      if (mode === 'retry') retryPath = route;
+      else if (browser.browserType().name() === 'webkit') await context.setOffline(true);
     } else if (mode === 'unsent') {
+      // WebKit can submit a final blur event while closing the page, after
+      // Playwright's request observer has already retired. Cut its transport
+      // before the edit so this case really stops before dispatch.
+      if (browser.browserType().name() === 'webkit') await context.setOffline(true);
       await input.fill(changed);
       assert.equal(await input.inputValue(), changed);
     } else {
@@ -119,25 +155,43 @@ async function closeAt({browser, base, password, server}, mode) {
         assert.equal(await input.inputValue(), confirmed ? changed : initial);
       }
     }
-    return {id, events, expected: mode === 'untouched' ? null : mode === 'confirmed' ? changed : initial};
+    const journal = await page.evaluate(id => Object.keys(localStorage)
+      .filter(key => key.startsWith('testcenter-native-unit-journal:v1:'))
+      .map(key => JSON.parse(localStorage.getItem(key)))
+      .filter(record => record.testId === id)
+      .flatMap(record => record.entries.filter(entry => entry.kind === 'response').map(entry => ({
+        unit: entry.unitAlias, phase: entry.phase,
+        revision: entry.payload.includes('changed-') ? 'changed' : entry.payload.includes('initial-') ? 'initial' : 'automatic'
+      }))), id);
+    const expected = mode === 'untouched' ? null : mode === 'confirmed' || retryPath ? changed : initial;
+    return {id, events, journal, expected};
   } finally {
-    await context.close();
+    if (retryPath) await closeAndVerifyRetry(context, server, retryPath);
+    else await context.close();
   }
 }
 
 async function verify(mode, fixture, admin) {
   const {browser, base, password, read} = fixture;
-  const {id, events, expected} = await closeAt(fixture, mode);
+  const {id, events, journal, expected} = await closeAt(fixture, mode);
+  const heldAtServer = mode === 'sent' || mode === 'retry';
+  if (heldAtServer) assert.ok(journal.some(item => item.unit === first && item.revision === 'changed'));
   const writes = [...events.values()];
   if (mode === 'unsent') assert.ok(!writes.some(event => event.revision === 'changed'));
-  if (mode === 'sent') {
+  if (heldAtServer) {
     const changes = writes.filter(event => event.unit === first && event.kind === 'response' && event.revision === 'changed');
     assert.equal(changes.length, 1);
     assert.equal(changes[0].status, undefined);
   }
   if (expected) assert.ok(writes.some(event => event.unit === first && event.kind === 'response' &&
     event.status === 201 && event.revision === (mode === 'confirmed' ? 'changed' : 'initial')));
+  // Two exports are two transactions. Compare the same snapshot and fail if another write races them.
+  // WebKit can deliver a burst of writes from the old tab more than a second
+  // after context.close() resolves. Require silence after the last handler.
+  const quietMs = browser.browserType().name() === 'webkit' ? 2000 : 300;
+  const sequence = await drainUnitWrites(fixture.server, mode + '-before', quietMs);
   const result = await confirmedRows({base, group, ...admin});
+  assert.equal(await drainUnitWrites(fixture.server, mode + '-after'), sequence, 'Unit changed during export');
   const own = [...result].filter(([, row]) => row.loginname === user(mode));
   assert.ok(own.every(([, row]) => row.bookletname === booklet && [first, second].includes(row.unitname)));
   const units = new Map(own.map(([, row]) => [row.unitname, row]));
@@ -156,36 +210,77 @@ async function verify(mode, fixture, admin) {
     for (const [, row] of own) assert.ok(!row.responses.some(part => part.content?.includes('VALUE_CHANGED')));
   }
 
+  const firstStored = await checkStoredResponse(fixture, id, first, units.get(first), expected);
+  await checkStoredResponse(fixture, id, second, units.get(second), null);
+  assert.equal(await drainUnitWrites(fixture.server, mode + '-stored'), sequence, 'Unit changed during storage check');
+
   // Read the same test through a fresh login, without the previous browser's local journal.
   const page = await browser.newPage();
   try {
     const entry = await launchOwnedNativeParticipant(page, base, user(mode), password, booklet);
     assert.equal(entry.id, id);
+    if (mode === 'return' || mode === 'confirmed') {
+      const current = await read('/test/' + id, entry.token);
+      assert.equal(current.laststate.CURRENT_UNIT_ID, first, 'Reopen at last visible Unit after immediate close');
+    }
     const saved = await read('/test/' + id + '/unit/' + first, entry.token);
     if (expected) assert.deepEqual(saved.dataParts, parts);
     else assert.ok(!saved.dataParts?.answers?.includes('VALUE_CHANGED'));
+    await checkReopenedPlayer(page, field, expected);
   } finally {
     await page.close();
   }
-  return {mode, secondVisible: !['sent', 'unsent'].includes(mode), heldAtServer: mode === 'sent', writes, rows: own.map(([key, row]) =>
+  return {mode, journal, expected, firstStored, quietMs, sequence, databaseChecked: true,
+    reopenedPlayerChecked: true, secondVisible: !heldAtServer && mode !== 'unsent',
+    heldAtServer, retryCompletedAtServer: mode === 'retry', writes, rows: own.map(([key, row]) =>
     ({key, unit: row.unitname, state: Boolean(row.laststate), parts: row.responses.map(part => part.id)}))};
 }
 
-for (const originalUiVersion of ['19.0', '19.2']) {
+const {values} = parseArgs({options: {
+  'retry-on-close': {type: 'boolean'}, matrix: {type: 'boolean'}, browser: {type: 'string'}, store: {type: 'string'}, profile: {type: 'string'}
+}});
+const retry = values['retry-on-close'];
+assert.ok(!retry || values.browser === 'webkit', 'Use --browser webkit for the online retry check.');
+const modes = retry ? ['retry'] : standardModes;
+const browsers = ['chromium', 'firefox', 'webkit'];
+const stores = ['sqlite', 'postgres'];
+const profiles = ['19.0', '19.2'];
+assert.ok(!values.matrix || Object.keys(values).length === 1, 'Run the full matrix or select a specific combination');
+const selected = (list, key) => {
+  const value = values[key];
+  if (value !== undefined) assert.ok(list.includes(value), 'Unsupported ' + key);
+  return value ? [value] : values.matrix || key === 'profile' ? list : [list[0]];
+};
+const selectedStores = selected(stores, 'store');
+if (selectedStores.includes('postgres')) {
+  assert.ok(process.env.FIRST_SLICE_POSTGRES_URL, 'Set FIRST_SLICE_POSTGRES_URL to a disposable database');
+}
+
+async function runCombination(browserName, store, originalUiVersion) {
+  const suffix = Object.keys(values).length ? '-' + browserName + '-' + store : '';
   let admin;
   await withOwnedNativeParticipantBrowser({
-    scenario: 'native-answer-export-' + originalUiVersion,
-    originalUiVersion,
+    scenario: 'native-answer-export-' + originalUiVersion + suffix + (retry ? '-retry' : ''),
+    browserName, originalUiVersion,
+    postgresUrl: store === 'postgres' ? process.env.FIRST_SLICE_POSTGRES_URL : undefined,
     nativeWebSocket: true,
     async seed(input) { admin = await seed(input); },
     async run(options) {
+      assert.equal(options.storageKind, store);
       const results = [];
       for (const mode of modes) {
         const observed = await verify(mode, options, admin);
         results.push(observed);
-        console.log('native_answer_export=' + originalUiVersion + '-' + mode + ':passed');
+        console.log('native_answer_export=' + originalUiVersion + suffix + '-' + mode + ':passed');
       }
-      await writeFile(join(options.output, 'result.json'), JSON.stringify({originalUiVersion, results}, null, 2) + '\n');
+      const evidence = {originalUiVersion, browserName, browserVersion: options.browser.version(), store, results};
+      await writeFile(join(options.output, 'result.json'), JSON.stringify(evidence, null, 2) + '\n');
     }
   });
+}
+
+for (const browser of selected(browsers, 'browser')) {
+  for (const store of selectedStores) {
+    for (const profile of selected(profiles, 'profile')) await runCombination(browser, store, profile);
+  }
 }

@@ -80,7 +80,7 @@ import {
   participantSignOutPattern,
   participantTestLogListPattern,
   prepareStarterExitPattern,
-  resultExportRoutes,
+  matchResultExport,
   resumeRunPattern,
   resumeSessionPattern,
   returnToStarterPattern,
@@ -113,7 +113,6 @@ import {
   studyMonitorUnitPattern,
   systemCheckDetailPattern,
   systemCheckListPattern,
-  systemCheckReportCsvExportPattern,
   systemCheckReportExportPattern,
   systemCheckReportImportPattern,
   systemCheckReportJsonExportPattern,
@@ -132,7 +131,12 @@ import {
   workspaceOverviewPattern
 } from "./route-patterns.js";
 
-export const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
+export const resolveMetricsRouteLabel = (
+  method: string,
+  pathname: string,
+  resultExport = matchResultExport(method, pathname)
+): string => {
+  if (resultExport) return `${method} ${resultExport.route.template}`;
   if (method === "GET" && (pathname === "/" || pathname === "/app")) {
     return "GET /app";
   }
@@ -366,7 +370,29 @@ export const resolveMetricsRouteLabel = (method: string, pathname: string): stri
     return `DELETE ${productionApiRoutes.admin.revokeRole}`;
   }
 
-  const routeChecks: Array<[string, RegExp, string]> = [
+  for (const [expectedMethod, pattern, template] of routeChecks) {
+    if (method === expectedMethod && pattern.test(pathname)) {
+      return `${method} ${template}`;
+    }
+  }
+
+  if (method === "POST" && pathname === productionApiRoutes.platform.createTenant) {
+    return `POST ${productionApiRoutes.platform.createTenant}`;
+  }
+
+  if (method === "POST" && pathname === productionApiRoutes.participant.signIn) {
+    return `POST ${productionApiRoutes.participant.signIn}`;
+  }
+
+  if (method === "POST" && pathname === productionApiRoutes.participant.launch) {
+    return `POST ${productionApiRoutes.participant.launch}`;
+  }
+
+  return `${method} <unmatched>`;
+};
+
+const routeChecks: ReadonlyArray<[string, RegExp, string]> =
+  [
     ["POST", workspaceCreatePattern, productionApiRoutes.workspace.createWorkspace],
     ["GET", workspaceCreatePattern, productionApiRoutes.workspace.listWorkspaces],
     [
@@ -578,9 +604,6 @@ export const resolveMetricsRouteLabel = (method: string, pathname: string): stri
       openRunsCsvExportPattern,
       productionApiRoutes.workspace.exportOpenRunsCsv
     ],
-    ...resultExportRoutes.flatMap(([, pattern, template]): [string, RegExp, string][] => [
-      ["GET", pattern, template], ["POST", pattern, template]
-    ]),
     [
       "GET",
       activityCsvExportPattern,
@@ -645,16 +668,6 @@ export const resolveMetricsRouteLabel = (method: string, pathname: string): stri
     ],
     [
       "GET",
-      systemCheckReportCsvExportPattern,
-      productionApiRoutes.workspace.exportSystemCheckReportsCsv
-    ],
-    [
-      "POST",
-      systemCheckReportCsvExportPattern,
-      productionApiRoutes.workspace.exportSystemCheckReportsCsv
-    ],
-    [
-      "GET",
       systemCheckReportJsonExportPattern,
       productionApiRoutes.workspace.exportSystemCheckReportsJson
     ],
@@ -707,24 +720,3 @@ export const resolveMetricsRouteLabel = (method: string, pathname: string): stri
     ["POST", monitorRunCommandsPattern, productionApiRoutes.monitor.issueRunCommands],
     ["POST", monitorRunCommandPattern, productionApiRoutes.monitor.issueRunCommand]
   ];
-
-  for (const [expectedMethod, pattern, template] of routeChecks) {
-    if (method === expectedMethod && pattern.test(pathname)) {
-      return `${method} ${template}`;
-    }
-  }
-
-  if (method === "POST" && pathname === productionApiRoutes.platform.createTenant) {
-    return `POST ${productionApiRoutes.platform.createTenant}`;
-  }
-
-  if (method === "POST" && pathname === productionApiRoutes.participant.signIn) {
-    return `POST ${productionApiRoutes.participant.signIn}`;
-  }
-
-  if (method === "POST" && pathname === productionApiRoutes.participant.launch) {
-    return `POST ${productionApiRoutes.participant.launch}`;
-  }
-
-  return `${method} <unmatched>`;
-};

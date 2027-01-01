@@ -22,13 +22,14 @@ const releases = new Map([
 ]);
 
 const shape = route => route.replace(/\{[^}]+\}/gu, "{}");
-const publicRoutes = new Set(originalRouteList.flatMap(route => {
+export function originalOperationShapes(route) {
   if (route === "[GET] /workspace/{ws_id}/report/{type}") {
     return ["log", "response", "review", "sys-check"].map(type => shape(route.replace("{type}", type)));
   }
   if (route === "[GET] /file/{group_token}/ws_{ws_id}/{path:.*}") return ["[GET] /file/{}/{}"];
   return [shape(route.replace("[/alias/{alias}]", ""))];
-}));
+}
+const publicRoutes = new Set(originalRouteList.flatMap(originalOperationShapes));
 
 function localize(key, value) {
   if (key !== "$ref") return value;
@@ -94,14 +95,19 @@ export function mergeSpecs(version, specs) {
   return { openapi: "3.0.0", info, servers: [{ url: "/" }], paths, components };
 }
 
-export function exportOpenApi(root) {
-  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  const release = releases.get(version);
-  assert.ok(release, "Expected IQB Testcenter 19.0.0 or 19.2.0");
+export function readSpecifications(root) {
   const dir = join(root, "docs/api");
   const files = readdirSync(dir).filter(name => name.endsWith(".spec.yml")).sort().map(name =>
     [name, readFileSync(join(dir, name), "utf8").replaceAll("\r\n", "\n")]);
   const digest = createHash("sha256").update(JSON.stringify(files)).digest("hex");
+  return {files, digest};
+}
+
+export function exportOpenApi(root) {
+  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const release = releases.get(version);
+  assert.ok(release, "Expected IQB Testcenter 19.0.0 or 19.2.0");
+  const {files, digest} = readSpecifications(root);
   assert.ok(release.digests.includes(digest), "The source specifications differ from the selected release");
   const doc = mergeSpecs(version, files);
   assert.equal(Object.values(doc.paths).reduce((n, item) => n + Object.keys(item).length, 0), release.operations);

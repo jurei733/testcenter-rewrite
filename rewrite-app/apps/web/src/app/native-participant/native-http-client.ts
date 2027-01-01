@@ -75,7 +75,7 @@ export class NativeHttpClient {
  private readonly onOnline=()=>{void this.retryPendingUnits();};
  private journalPreparation?:Promise<void>;
  private testJournal?:NativeTestJournal;
- private readonly pendingTestDeliveries=new Map<string,Promise<void>>();
+ private readonly pendingTestDeliveries=new Map<string,{done:Promise<void>;position:boolean}>();
  private testStateBase?:NativeTestStateBase;
  private connectionPage?:string;
  private connectionRecovery?:{page:string;ready:Subject<void>;initial?:true};
@@ -154,7 +154,7 @@ export class NativeHttpClient {
   this.testJournal=journal;let recoveredState=false;
   for(const entry of journal.recoveries()){
    if(!this.isCurrent)throw Error('Native run retired.');
-   await firstValueFrom(this.sendTestDelivery(journal,entry,true));recoveredState||=entry.kind==='state';
+   await firstValueFrom(this.sendTestDelivery(journal,entry,{ignoreSupersededState:true}));recoveredState||=entry.kind==='state';
   }
   return recoveredState;
  }
@@ -171,7 +171,8 @@ export class NativeHttpClient {
    for(const row of state)if(row&&typeof row==='object'&&'key'in row&&row.key==='CURRENT_UNIT_ID'&&'content'in row&&typeof row.content==='string'){this.preferredUnitAlias=row.content;this.background?.preferUnit(this.runTestId,row.content);}
   }catch(error){throw this.ownError(error);}
  }
- testWrite<T>(kind:'state'|'log',testId:string,body:unknown[],periodicTimerCheckpoint=false):Observable<T>{
+ testWrite<T>(kind:'state'|'log',testId:string,body:unknown[],periodicTimerCheckpoint=false,
+  dispatch:'ordered'|'position'='ordered'):Observable<T>{
   if(testId!==this.runTestId||!this.isCurrent)return new Observable(subscriber=>subscriber.error(this.ownError(Error('Native request outside its authenticated scope.'))));
   if(!this.testJournal)return this.request(kind==='state'?'PATCH':'PUT',`/test/${testId}/${kind}`,body);
   try{
@@ -185,14 +186,19 @@ export class NativeHttpClient {
     }
    }
    this.updateTestStorage();
-   return this.sendTestDelivery(journal,packet,periodicTimerCheckpoint);
+   const position = dispatch === 'position' && kind === 'state' && body.length === 1 &&
+     (body[0] as {key?:unknown} | null)?.key === 'CURRENT_UNIT_ID';
+   return this.sendTestDelivery(journal,packet,{ignoreSupersededState:periodicTimerCheckpoint,position});
   }
   catch(error){return new Observable(subscriber=>subscriber.error(this.ownError(error)));}
  }
- private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,ignoreSupersededState=false,once=false):Observable<T>{
+ private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,
+  {ignoreSupersededState=false,once=false,position=false}:{
+   ignoreSupersededState?:boolean;once?:boolean;position?:boolean;
+  }={}):Observable<T>{
   const opening=this.openingPoll?.deliveryId===entry.id?this.openingPoll:undefined;
   return this.request(entry.kind==='state'?'PATCH':'PUT',`/test/${this.runTestId}/${entry.kind}`,undefined,
-   {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativePollingPage:opening?.page,nativeNoRetry:once,nativeAccepted:(headers:Headers)=>{
+   {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativePosition:position,nativePollingPage:opening?.page,nativeNoRetry:once,nativeAccepted:(headers:Headers)=>{
     let superseded=false;
     if(entry.kind==='state'){
      const result=JSON.parse(headers.get('x-native-state-result')??'null');
@@ -231,7 +237,7 @@ export class NativeHttpClient {
   for (const packet of packets) {
    if (!this.isCurrent || this.testJournal !== journal) return;
    if (this.pendingTestDeliveries.has(packet.id)) continue;
-   try { await firstValueFrom(this.sendTestDelivery(journal,packet,false,true)); }
+   try { await firstValueFrom(this.sendTestDelivery(journal,packet,{once:true})); }
    catch (error) {
     if (this.isCurrent && error instanceof NativeStateSupersededError) this.receiveError?.(error);
     // Keep unacknowledged packets for the next retry or same-tab reload.
@@ -365,16 +371,17 @@ export class NativeHttpClient {
    const testWrite=method==='PATCH'&&url.pathname===`/test/${this.runTestId}/state`||method==='PUT'&&url.pathname===`/test/${this.runTestId}/log`;
    const deliveryId=options.nativeDeliveryId??(testWrite?crypto.randomUUID():undefined);
    const stateBaseHeader=options.nativeStateBase?JSON.stringify(options.nativeStateBase):undefined;
-   // A Test-state packet names its predecessor. Sending both at once can
-   // exhaust every 425 retry before a slow first write even reaches the API.
-   // Keep the original deadline, frozen bytes and server-side revision check.
+   // A fast return may close this page while the preceding position is
+   // already committed but its receipt is still in transit. Only consecutive
+   // position-only packets can overlap. The server requires the preceding
+   // delivery before it applies the next one. Retries always wait for it.
    const packetId=testWrite&&options.nativeDeliveryId?deliveryId:undefined;
    const predecessor=packetId&&options.nativeStateBase?.previousDeliveryId
     ?this.pendingTestDeliveries.get(options.nativeStateBase.previousDeliveryId):undefined;
    let releaseState:(()=>void)|undefined;
    if(packetId){
     let finish!:()=>void;
-    const pending=new Promise<void>(resolve=>{finish=resolve;});
+    const pending={done:new Promise<void>(resolve=>{finish=resolve;}),position:options.nativePosition===true};
     this.pendingTestDeliveries.set(packetId,pending);
     releaseState=()=>{
      if(this.pendingTestDeliveries.get(packetId)===pending)this.pendingTestDeliveries.delete(packetId);
@@ -391,8 +398,9 @@ export class NativeHttpClient {
     if(operation.aborted)cancel();else operation.addEventListener('abort',cancel,{once:true});
    });
    void (async()=>{
-    if(predecessor){
-     await predecessor;
+    const overlap = predecessor?.position && options.nativePosition === true;
+    if(predecessor && !overlap){
+     await predecessor.done;
      if(!current())return;
     }
     for(let attempt=0;;attempt++){
@@ -463,6 +471,10 @@ export class NativeHttpClient {
      }catch(error){
       if(!current())return;
       if(options.nativeNoRetry||error instanceof NativeStateSupersededError||operation.aborted||attempt===nativeTestRetryDelays.length)throw error;
+      if(attempt===0 && overlap && predecessor){
+       await predecessor.done;
+       if(!current())return;
+      }
       await wait(nativeTestRetryDelays[attempt]);
      }
     }

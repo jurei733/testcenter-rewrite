@@ -1,23 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import ts from "typescript";
+import { ClientRequestAbortedError, readRequestChunks, nativeTestBodyReader, RequestBodyTooLargeError } from "../apps/api/dist/apps/api/src/http/request-body.js";
 import { createServerRequestFailureGate } from "./server-request-failure-gate.mjs";
 
 const api = new URL("../apps/api/dist/apps/api/src/index.js", import.meta.url).href;
-const source = readFileSync(new URL("../apps/api/src/index.ts", import.meta.url), "utf8");
-const ast = ts.createSourceFile("api.ts", source, ts.ScriptTarget.Latest, true);
-const errorClass = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "ClientRequestAbortedError");
-const chunks = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(declaration => declaration.name.getText(ast) === "readRequestChunks"));
-assert.ok(errorClass && chunks, "Execute the production upload boundary, not a copied classifier");
-const compiled = ts.transpileModule(`${errorClass.getText(ast)}\n${chunks.getText(ast)}\nexport { ClientRequestAbortedError, readRequestChunks };`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-}).outputText;
-const { ClientRequestAbortedError, readRequestChunks } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
 const poll = async (predicate, message) => {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) { if (await predicate()) return; await delay(10); }
@@ -160,4 +150,95 @@ for (const holdCompleteBody of [false, true]) test(`a real ${holdCompleteBody ? 
     if (child.exitCode === null) child.kill("SIGTERM");
     await closed;
   }
+});
+
+const limits = {maxJsonBodyBytes: 16384, maxParticipantProgressJsonBodyBytes: 32768};
+function positionPacket(body, options = {}) {
+  let consumed = 0;
+  const request = {
+    method: 'PATCH',
+    headers: {authtoken: 'participant', 'x-native-delivery-id': 'id', 'x-native-state-base': '{}',
+      'content-length': String(Buffer.byteLength(body)), ...options.headers},
+    async *[Symbol.asyncIterator]() {
+      consumed++;
+      if (options.aborted) {
+        this.aborted = true;
+        throw Object.assign(new Error('interrupted'), {code: 'ECONNRESET'});
+      }
+      yield Buffer.from(body);
+    }
+  };
+  return {
+    read: nativeTestBodyReader(request, options.path ?? '/test/1/state', options.limits ?? limits),
+    consumed: () => consumed
+  };
+}
+
+test('small native state packets are consumed once during access checks and parsed only when authorized', async () => {
+  const valid = positionPacket('[{"key":"CURRENT_UNIT_ID","content":"first"}]');
+  const invalid = positionPacket('{');
+  const aborted = positionPacket('[]', {aborted: true});
+  await delay(0);
+  assert.equal(valid.consumed(), 1);
+  assert.equal(invalid.consumed(), 1);
+  assert.deepEqual(await valid.read(), [{key: 'CURRENT_UNIT_ID', content: 'first'}]);
+  assert.equal(valid.consumed(), 1);
+  await assert.rejects(invalid.read(), SyntaxError);
+  await assert.rejects(aborted.read(), ClientRequestAbortedError);
+  await assert.rejects(positionPacket('[1]', {headers: {'content-length': '2'}}).read(), RequestBodyTooLargeError);
+});
+
+test('early reads respect the configured limit, route, native headers and maximum retained size', async () => {
+  for (const options of [{path: '/test/1/unit/A/log'}, {path: '/test/1/unit/A/response'}, {headers: {authtoken: undefined}},
+    {headers: {'content-length': undefined}}, {headers: {'content-length': '8193'}},
+    {headers: {'x-native-delivery-id': undefined}}, {headers: {'x-native-state-base': undefined}}]) {
+    const packet = positionPacket('[]', options);
+    await delay(0);
+    assert.equal(packet.consumed(), 0);
+    assert.deepEqual(await packet.read(), []);
+  }
+  const large = positionPacket('[]', {limits: {...limits, maxJsonBodyBytes: 1}});
+  await assert.rejects(large.read(), RequestBodyTooLargeError);
+  assert.equal(large.consumed(), 0);
+});
+
+test('a complete native Unit state survives a disconnect while the owner check is pending', async () => {
+  const path = '/test/1/unit/UNIT.SAMPLE-2/state';
+  const state = {originalUnitId: 'UNIT.SAMPLE-2', newState: [{key: 'PLAYER', content: 'RUNNING', timeStamp: 42}]};
+  const body = JSON.stringify(state);
+  let incoming, read, closed = false;
+  const server = createServer((req, res) => {
+    incoming = req;
+    req.on('error', () => {});
+    res.once('close', () => { closed = true; });
+    read = nativeTestBodyReader(req, path, limits);
+  });
+  let client;
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    client = request({hostname: '127.0.0.1', port: server.address().port, path, method: 'PATCH',
+      headers: {authtoken: 'participant', 'x-native-delivery-id': 'id', 'content-length': Buffer.byteLength(body)}});
+    client.on('error', () => {});
+    client.end(body);
+    await poll(() => incoming?.complete, 'Missing Unit state');
+    client.destroy();
+    await poll(() => closed, 'The client did not disconnect');
+    assert.deepEqual(await read(true, undefined, 'unit-progress'), state);
+  } finally {
+    client?.destroy();
+    server.close();
+  }
+});
+
+test('native Unit states respect the progress limit and require a delivery identity', async () => {
+  const path = '/test/1/unit/A/state';
+  const headers = {'x-native-state-base': undefined};
+  const small = positionPacket('[]', {path, headers, limits: {...limits, maxJsonBodyBytes: 1}});
+  const large = positionPacket('[]', {path, headers, limits: {...limits, maxParticipantProgressJsonBodyBytes: 1}});
+  const ordinary = positionPacket('[]', {path, headers: {...headers, 'x-native-delivery-id': undefined}});
+  await delay(0);
+  assert.deepEqual([small.consumed(), large.consumed(), ordinary.consumed()], [1, 0, 0]);
+  assert.deepEqual(await small.read(true, undefined, 'unit-progress'), []);
+  await assert.rejects(large.read(true, undefined, 'unit-progress'), RequestBodyTooLargeError);
+  assert.deepEqual(await ordinary.read(true, undefined, 'unit-progress'), []);
 });

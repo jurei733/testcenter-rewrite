@@ -3,10 +3,6 @@ import { registerHooks } from "node:module";
 import { Injector, runInInjectionContext } from "@angular/core";
 import { of } from "rxjs";
 import { withWebImports } from "./test-web-module.mjs";
-import saveRuntime from "../apps/web/src/native-save-runtime/runtime.js";
-
-// The browser bundle consumes named exports from the CommonJS service worker.
-export const { createRuntime, snapshot, unitLock, SYNC_TAG } = saveRuntime;
 
 const web = new URL("../apps/web/src/app/", import.meta.url);
 const base = new URL("native-participant/test-controller/", web);
@@ -25,9 +21,6 @@ export async function loadController(ports) {
     const hooks = registerHooks({
       resolve(name, context, next) {
         const parent = context.parentURL;
-        if (parent?.startsWith(web.href) && name.endsWith("/native-save-runtime/runtime.js")) {
-          return { url: import.meta.url, shortCircuit: true };
-        }
         if (parent?.endsWith(key) && parent.startsWith(base.href) && external.has(name)) {
           return { url: adapter, shortCircuit: true };
         }

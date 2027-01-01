@@ -1,7 +1,7 @@
 import {commitOriginalStudyMonitorRegistration} from '@testcenter-rewrite-app/application';
 import {readOriginalStudyMonitorCollections,retainOriginalStudyMonitorMembership,originalStudyMonitorCollectionFiles,recordOriginalStudyMonitorLegacyDeletion} from '@testcenter-rewrite-app/application';
 import {readOriginalPhysicalTesttakers} from '@testcenter-rewrite-app/application';
-import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
+import {readWorkspaceUnitCollection} from '@testcenter-rewrite-app/application';
 import {refreshOriginalWorkspaceContentCollection,repairedOriginalWorkspaceContentType,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
 import {deleteOriginalSystemCheckReportEventsFromCollections,transactOriginalSystemCheckCollections} from '@testcenter-rewrite-app/application';
 import {originalApplicationAssetScope} from '@testcenter-rewrite-app/application';
@@ -2140,15 +2140,7 @@ const createFileRepository = (
       });
     },
     async listOriginalUnitsByWorkspace(tenantId, workspaceId, testRunIds, options) {
-      const state = await getState();
-      const selected = testRunIds && new Set(testRunIds);
-      const units = Object.values(state.originalNativeUnits).filter(unit =>
-        unit.tenantId === tenantId && unit.workspaceId === workspaceId && (!selected || selected.has(unit.testRunId)));
-      if (!options?.includeLegacyAttachmentParts || !units.length) return structuredClone(units);
-      const project = originalAttachmentHistoryProjector({tenantId, workspaceId},
-        Object.values(state.attachmentFiles),
-        Object.values(state.originalTestNumbers));
-      return structuredClone(units.map(project));
+      return readWorkspaceUnitCollection(await getState(), tenantId, workspaceId, testRunIds, options);
     },
     async getOriginalUnit(input, testNumber){return readOriginalUnitAttachmentCollection(await getState(),input,testNumber);},
     async mutateOriginalUnit(input,transform){return mutate(state=>mutateOriginalUnitCollection(state,input,transform));},

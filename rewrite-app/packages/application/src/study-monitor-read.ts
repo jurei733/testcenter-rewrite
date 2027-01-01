@@ -1,7 +1,7 @@
 import type { ContentRelease, TestRun } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
 import { normalizeGroupKey } from "./group-key.js";
-import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { FirstSliceRepository, WorkspaceUnitReader } from "./ports/repository-contracts.js";
 import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { resolveOperatorReadLimit } from "./operator-filters.js";
 import {
@@ -42,10 +42,9 @@ import {
 import { requireWorkspace } from "./workspace-scope.js";
 
 export type StudyMonitorReadDependencies = {
-  repository: Pick<FirstSliceRepository,
+  repository: WorkspaceUnitReader & Pick<FirstSliceRepository,
     | "getTenantByKey"
     | "getWorkspaceByScope"
-    | "listOriginalUnitsByWorkspace"
     | "listParticipantRosterEntriesByWorkspace"
     | "listParticipantSessionsByWorkspace"
     | "listParticipantTestLogsByWorkspace"

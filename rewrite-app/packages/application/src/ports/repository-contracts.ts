@@ -57,6 +57,10 @@ import type { SourcePackageImportMutation } from "../source-package-import.js";
 import type { WorkspaceFilePublicationInput } from "../workspace-file-publication.js";
 import type { WorkspaceSnapshotDocuments } from "../workspace-file-snapshot.js";
 
+/** Omit the selection for all runs. An explicit empty array selects no runs. */
+export type WorkspaceUnitReader = Pick<FirstSliceRepository, "listOriginalUnitsByWorkspace">;
+export type WorkspaceUnitReadOptions = {includeLegacyAttachmentParts: true};
+
 export type FirstSliceRepository = import('../original-system-check.js').OriginalSystemCheckRepository & import('../original-admin-session.js').OriginalAdminSessionRepository & import('../original-monitor-store.js').OriginalMonitorRepository & import('../original-command-queue.js').OriginalCommandRepository & ParticipantAccessRepository & import('../original-session-token.js').OriginalSessionTokenRepository & {
   getApplicationSettings(): Promise<ApplicationSettings | null>;
   saveApplicationSettings(settings: ApplicationSettings): Promise<void>;
@@ -291,7 +295,7 @@ export type FirstSliceRepository = import('../original-system-check.js').Origina
   getOriginalUnit(input: import('../original-unit-record.js').OriginalUnitInput, attachmentTestNumber?: string): Promise<import('@testcenter-rewrite-app/domain').OriginalNativeUnit | null>;
   mutateOriginalUnit(input: import('../original-unit-record.js').OriginalUnitInput, transform: import('../original-unit-record.js').OriginalUnitTransform): Promise<import('@testcenter-rewrite-app/domain').OriginalNativeUnit | null>;
   mutateOriginalAttachment(input: OriginalAttachmentMutation): Promise<void>;
-  listOriginalUnitsByWorkspace(tenantId: string, workspaceId: string, testRunIds?: string[], options?: {includeLegacyAttachmentParts: true}): Promise<import("@testcenter-rewrite-app/domain").OriginalNativeUnit[]>;
+  listOriginalUnitsByWorkspace(tenantId: string, workspaceId: string, testRunIds?: string[], options?: WorkspaceUnitReadOptions): Promise<import("@testcenter-rewrite-app/domain").OriginalNativeUnit[]>;
   listOriginalReviews(scope:import('../original-review-record.js').OriginalReviewScope):Promise<import('../original-review-record.js').OriginalNativeReview[]>;
   mutateOriginalReview(scope:import('../original-review-record.js').OriginalReviewScope,operation:import('../original-review-record.js').OriginalReviewMutation):Promise<import('../original-review-record.js').OriginalNativeReview|null>;
   listOriginalReviewsByPerson(scope:{participantSessionId:string;tenantId:string;workspaceId:string}):Promise<import('../original-review-record.js').OriginalNativeReview[]>;

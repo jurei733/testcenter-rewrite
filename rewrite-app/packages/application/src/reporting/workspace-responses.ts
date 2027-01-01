@@ -1,3 +1,4 @@
+import { nativeDataParts, nativeResponseType } from "./unit-response.js";
 import { serializeVeronaUnitResponse } from "@testcenter-rewrite-app/contracts";
 import type {
   ContentRelease,
@@ -8,7 +9,7 @@ import type {
   WorkspaceDetailedResponse
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository } from "../ports/repository-contracts.js";
+import type { FirstSliceRepository, WorkspaceUnitReader } from "../ports/repository-contracts.js";
 import {
   type RosterFilters,
   type RunFilters,
@@ -40,7 +41,7 @@ export type WorkspaceResponseRun = {
 };
 
 export const mergeNativeUnitResponses = async (
-  repository: Pick<FirstSliceRepository, "listOriginalUnitsByWorkspace">,
+  repository: WorkspaceUnitReader,
   { tenantId, workspaceId }: Workspace,
   selectedRuns: ReadonlyMap<string, WorkspaceResponseRun>,
   resolveBooklet: (run: TestRun) => ContentReleaseBookletEntry | undefined | Promise<ContentReleaseBookletEntry | undefined>,
@@ -94,17 +95,16 @@ export const mergeNativeUnitResponses = async (
     }
     responses.set(unitKey, serializeVeronaUnitResponse({
       unitState: {
-        dataParts: Object.fromEntries(unit.parts.map(part => [part.id, part.content])),
-        unitStateDataType: unit.parts.at(-1)?.responseType
+        dataParts: Object.fromEntries(nativeDataParts(unit)),
+        unitStateDataType: nativeResponseType(unit)
       }
     }));
   }
 };
 
 export const listDetailedResponsesForWorkspace = async (
-  repository: Pick<FirstSliceRepository,
+  repository: WorkspaceUnitReader & Pick<FirstSliceRepository,
     | "getContentReleaseById"
-    | "listOriginalUnitsByWorkspace"
     | "listParticipantRosterEntriesByWorkspace"
     | "listParticipantSessionsByWorkspace"
     | "listTestRunsByWorkspace"

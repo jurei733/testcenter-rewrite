@@ -2,9 +2,18 @@ import { mergeCapturedVeronaUnitResponse, parseCapturedVeronaUnitResponse as par
 import { parseVeronaUnitResponse as parseLegacyVeronaUnitResponse } from "./verona-player.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { captureParticipantResponseFieldTimestamps, nextParticipantResponseTimestamp,
+import { acceptUnitStateField, keepStoredAnswerPart, captureParticipantResponseFieldTimestamps, nextParticipantResponseTimestamp,
   normalizeParticipantResponseFieldTimestamps } from "./participant-response-field-timestamps.js";
 import { reconcileParticipantResponse } from "./participant-response-order.js";
+
+test("native Unit state and answer parts differ only at a missing clock", () => {
+  for (const clock of [undefined, 0, 1, Number.MAX_SAFE_INTEGER]) {
+    for (const incoming of [-1, 0, 1, 2, Number.MAX_SAFE_INTEGER]) {
+      assert.equal(acceptUnitStateField(clock, incoming), incoming > (clock ?? 0));
+      assert.equal(keepStoredAnswerPart(clock, incoming), clock !== undefined && clock >= incoming);
+    }
+  }
+});
 
 test("opaque responses keep exact bytes and ignore older/equal captures", () => {
   const response = " Ä/β\n   exact spaces \u0000 ";

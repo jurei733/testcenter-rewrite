@@ -13,6 +13,14 @@ const links = moduleUrl(compile(source("participant-session-links")));
 const responses = moduleUrl(compile(source("study-monitor-responses"))
   .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers)));
 
+const dates = moduleUrl(compile(source("study-date")));
+const limit = moduleUrl(compile(source("study-monitor-limit")));
+const participants = moduleUrl(compile(source("study-monitor-participant"))
+  .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers))
+  .replace('"./study-monitor-responses"', JSON.stringify(responses))
+  .replace('"./study-date"', JSON.stringify(dates))
+  .replace('"./study-monitor-limit"', JSON.stringify(limit)));
+
 // Execute the real getters and their real helpers. Only unrelated Angular
 // injection/field initialization is excluded; no card/link algorithm is copied.
 async function loadFacade(file, name) {
@@ -24,6 +32,8 @@ async function loadFacade(file, name) {
     (ts.isPropertyDeclaration(node) && node.initializer && ts.isArrowFunction(node.initializer))
   ).map(node => node.getText(ast)).join("\n");
   return (await import(moduleUrl(compile(`
+    import { formatStudyDate } from ${JSON.stringify(dates)};
+    import * as monitorParticipant from ${JSON.stringify(participants)};
     import { parseJsonDocument, readStringValue, readNumberValue, readUnknownValue } from ${JSON.stringify(readers)};
     import { participantSessionLinkRows as buildParticipantSessionLinkRows,
       buildParticipantEntryUrl as buildParticipantEntryLinkUrl } from ${JSON.stringify(links)};
@@ -189,3 +199,34 @@ await import("./ops-view-cases.mjs");
 await import("./content-view-cases.mjs");
 
 await import("./workspace-view-cases.mjs");
+
+test('operations show the selected build and sort request counts by frequency then name', async () => {
+  const view = await import(moduleUrl(compile(source('ops-diagnostics'))
+    .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers))
+    .replace('"./study-date"', JSON.stringify(dates))));
+  const ops = {
+    storageKind: 'sqlite', storageSchemaVersion: 12,
+    runtimeHealthView: JSON.stringify({health: {status: 'ok'}, readiness: {status: 'ready'},
+      manifest: {build: {commitSha: 'sample'}}}),
+    runtimeMetricsView: JSON.stringify({requestCountsByMethod: {PUT: 1, GET: 3, POST: 1}})
+  };
+  const [item] = view.readinessItems(ops);
+  assert.equal(item.headline, 'ready');
+  assert.equal(item.rows[0].value, 'sample');
+  assert.deepEqual(view.requestMethodItems(ops).map(row => row.headline), ['GET', 'POST', 'PUT']);
+});
+
+test('workspace matrix hides rows from the prior workspace or tenant', async () => {
+  const view = await import(moduleUrl(compile(source('ops-access-matrix'))
+    .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers))));
+  const ops = {adminUsersView: JSON.stringify({items: []})};
+  const workspace = {tenantKey: 'one', workspaceKey: 'reserved',
+    workspacesView: JSON.stringify({items: [{workspaceKey: 'reserved', displayName: 'Current'}]})};
+  const show = () => view.workspaceAdminAccessMatrixItems(ops, workspace, 'one', 'reserved', 'self');
+  assert.equal(show()[0].headline, 'Current');
+  workspace.workspaceKey = 'other';
+  assert.deepEqual(show(), []);
+  workspace.workspaceKey = 'reserved';
+  workspace.tenantKey = 'two';
+  assert.deepEqual(show(), []);
+});

@@ -12,7 +12,7 @@ import {NativeHttpClient} from '../../native-http-client';
 import { VeronaAPIService } from './verona-api.service';
 import {originalUiVersion} from '../../original-participant-bookmark';
 import {nativeRunErrorHelp} from '../../native-run-error-help';
-import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
+import {type ErrorDialogController, NATIVE_RUN_TEST_ID} from '../../native-tokens';
 import {rememberStarterNotice} from '../../native-starter-notices';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { NativeOwnedDialog as MatDialog } from '../../native-owned-overlays';
@@ -30,7 +30,6 @@ import {
   type LoadingProgress,
   MaxTimerEvent,
   type NavigationDirection, type NavigationDirectionValue,
-  type NavigationLeaveRestrictionValue,
   type NavigationState,
   type StateReportEntry,
   type TestControllerState,
@@ -55,13 +54,13 @@ import {
 } from '../../shared/shared.module';
 import {
   isVeronaProgress, type SharedParameter,
-  type VeronaNavigationDeniedReason,
-  VeronaProgressIncompleteValues
+  type VeronaNavigationDeniedReason
 } from '../interfaces/verona.interfaces';
 import { MissingBookletError } from '../classes/missing-booklet-error.class';
 import { MessageService } from '../../shared/services/message.service';
 import { AppError } from '../../app.interfaces';
 import { isIQBVariable } from '../interfaces/iqb.interfaces';
+import { unitCompletenessReasons } from '../util/unit-completeness.util';
 import { TestStateUtil } from '../util/test-state.util';
 import { ConditionUtil } from '../util/condition.util';
 import {
@@ -84,7 +83,7 @@ type LeaveCheckResult =
 @Injectable({
   providedIn: 'root'
 })
-export class TestControllerService {
+export class TestControllerService implements ErrorDialogController {
   readonly simplePlayerPages = new WeakMap<Unit, string>();
   private readonly nativePlayer = inject(VeronaAPIService);
   private pendingUnitMove?: symbol;
@@ -202,6 +201,7 @@ export class TestControllerService {
   });
 
   private readonly bufferClosed$ = new Subject<string>();
+  private readonly unitChanged$ = new Subject<string>();
   private readonly unitDataPartsBuffer$ = new Subject<UnitDataParts>();
   private readonly unitStateBuffer$ = new Subject<UnitStateUpdate>();
   private readonly testStateBuffer$ = new Subject<TestStateUpdate>();
@@ -300,7 +300,9 @@ export class TestControllerService {
     const factory = () => {
       const closer$ = merge(
         timer(Number(this.booklet?.config[configSetting] || 100000)).pipe(map(() => configSetting + ':' + ++this.nextFlushId)),
-        this.bufferClosed$
+        configSetting === 'test_state_buffer_time'
+          ? merge(this.bufferClosed$, this.unitChanged$)
+          : this.bufferClosed$
       ).pipe(take(1),share());
       // the calling site 'bufferWhen' doesn't expose what caused the close. Forwarding the closing value
       // into closingId$ lets withLatestFrom(closingId$) in each buffer pipe
@@ -366,6 +368,7 @@ export class TestControllerService {
     if (this.testState[key] === content) return;
     const state=[{ key, content, timeStamp: Date.now() }];
     if(this.testMode.saveResponses)this.nativeHttp.captureTestState(state);
+    const moving = key === 'CURRENT_UNIT_ID' && this.testState.CURRENT_UNIT_ID !== undefined;
     this.testState[key] = content;
     this.testStateBuffer$.next(<TestStateUpdate>{
       testId: this.testId,
@@ -373,6 +376,10 @@ export class TestControllerService {
       state,
       periodicTimerCheckpoint: periodicTimerCheckpoint && key === 'TESTLETS_TIMELEFT'
     });
+    // Departure flushes describe the previous Unit. Dispatch the new position
+    // before its player mounts, using the normal ordered journal and receipts.
+    // Leave the initial load and both Unit buffers on their original timers.
+    if (moving && this.testMode.saveResponses) this.unitChanged$.next('navigation:' + ++this.nextFlushId);
   }
 
   destroySubscription(name: string): void {
@@ -394,16 +401,25 @@ export class TestControllerService {
         timeout({first:20000})
       );
 
-    // setTimeout defers by one tick to ensure closingBufferListener is subscribed
-    // before the bufferClosed$ signal is emitted, avoiding a race condition.
-    const deferredClose = setTimeout(() => {
-      this.nativeCloseTimers.delete(deferredClose);
+    // Subscribe before dispatch so even synchronous receipts are observed.
+    // Navigation needs the captured state as soon as the current call unwinds.
+    // A terminal save still allows pending player callbacks their normal turn.
+    const result = lastValueFrom(closingBufferListener).catch(error => { throw this.nativeHttp.ownError(error); });
+    const close = () => {
       if (!this.nativeCurrent) return;
       receipts.includePending(this.pendingSaves);
       this.bufferClosed$.next(closingSignalId);
-    }, 0);
-    this.nativeCloseTimers.add(deferredClose);
-    return lastValueFrom(closingBufferListener).catch(error=>{throw this.nativeHttp.ownError(error);});
+    };
+    if (trackEvent === 'closed') {
+      queueMicrotask(close);
+    } else {
+      const timer = setTimeout(() => {
+        this.nativeCloseTimers.delete(timer);
+        close();
+      }, 0);
+      this.nativeCloseTimers.add(timer);
+    }
+    return result;
   }
 
   reset(): void {
@@ -1073,36 +1089,7 @@ export class TestControllerService {
   }
 
   checkCompleteness(unit: Unit, direction: NavigationDirection): VeronaNavigationDeniedReason[] {
-    if (unit.parent.locked || unit.lockedAfterLeaving) {
-      return [];
-    }
-    const reasons: VeronaNavigationDeniedReason[] = [];
-    const checkOnValue = {
-      forward: <NavigationLeaveRestrictionValue[]>['ON', 'ALWAYS'],
-      backward: <NavigationLeaveRestrictionValue[]>['ALWAYS']
-    };
-    const presentationCompleteRequired =
-      unit.parent?.restrictions?.denyNavigationOnIncomplete?.presentation ||
-      this.booklet?.config.force_presentation_complete ||
-      'OFF';
-    if (
-      (checkOnValue[direction].includes(presentationCompleteRequired)) &&
-      (unit.state.PRESENTATION_PROGRESS !== 'complete')
-    ) {
-      reasons.push('presentationIncomplete');
-    }
-    const responseCompleteRequired =
-      unit.parent?.restrictions?.denyNavigationOnIncomplete?.response ||
-      this.booklet?.config.force_response_complete ||
-      'OFF';
-    if (
-      (checkOnValue[direction].includes(responseCompleteRequired)) &&
-      unit.state.RESPONSE_PROGRESS &&
-      (VeronaProgressIncompleteValues.includes(unit.state.RESPONSE_PROGRESS))
-    ) {
-      reasons.push('responsesIncomplete');
-    }
-    return reasons;
+    return unitCompletenessReasons(unit, direction, this.booklet?.config);
   }
 
   static unitIsInaccessible(unit: Unit): boolean {

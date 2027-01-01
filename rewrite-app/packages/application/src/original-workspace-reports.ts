@@ -1,3 +1,4 @@
+import {nativeReportAnswer, nativeReportState} from './reporting/unit-response.js';
 import type {AttachmentFile,OriginalLoginBinding,OriginalNativeUnit,ParticipantSession,ParticipantTestLog,TestRun} from '@testcenter-rewrite-app/domain';
 import {exactParticipantTestLogTimestamp,originalUnitLogIdPrefix,originalTestLogIdPrefix,originalTestStateLogIdPrefix} from '@testcenter-rewrite-app/domain';
 import {MAX_SELECTED_RESULT_GROUPS} from '@testcenter-rewrite-app/contracts/original-group-results';
@@ -10,7 +11,7 @@ import {createOriginalReportTextComparator} from './original-report-collation.js
 import {assertOriginalUnitRecord,originalUnitParentMatches,type OriginalUnitScope} from './original-unit-record.js';
 import {assertOriginalNativeReview,originalReviewNumber,type OriginalNativeReview} from './original-review-record.js';
 import {formatOriginalParticipantLogEntry} from './original-report-csv.js';
-import {formatOriginalResponseReport,formatOriginalLogReport,formatOriginalReviewReport,formatOriginalUnitStateReport,formatOriginalReviewTimestamp,
+import {formatOriginalResponseReport,formatOriginalLogReport,formatOriginalReviewReport,formatOriginalReviewTimestamp,
   type OriginalResponseReportRecord,type OriginalLogReportRecord,type OriginalReviewReportRecord,type OriginalReportLabels} from './original-workspace-report-wire.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {originalAttachmentHistoryProjector, type OriginalAttachmentFileMetadata} from './original-attachment-response.js';
@@ -105,48 +106,59 @@ export function projectOriginalWorkspaceReport(input:OriginalReportRequest,paren
     let low=0,high=units.length;while(low<high){const middle=(low+high)>>>1;if(compareOriginalParticipantGroupKeys(units[middle]!.unitName,name)<0)low=middle+1;else high=middle;}
     return units[low]&&originalParticipantGroupKeysEqual(units[low]!.unitName,name)?units[low]:undefined;
   };
-  if(input.type==='response'){
-    assertOriginalReportRowCount(family.units.length);
-    const compare=createOriginalReportTextComparator(),rows:OriginalResponseReportRecord[]=[];
-    const withAttachments=originalAttachmentHistoryProjector(input,family.attachmentFiles??[],family.testNumbers);
-    for(const stored of family.units){
-      const parent=byRun.get(stored.testRunId);if(!parent)throw unavailable();
-      const unit=ownedUnit(parent,stored) as OriginalNativeUnit;assertOriginalUnitRecord(unit);
-      if(unit.unknownHistory||unit.stateInitialized===undefined&&!Object.keys(unit.state).length&&!Object.keys(unit.stateClocks).length)throw unavailable();
-      rows.push({...identity(parent),unitname:unit.unitName,originalUnitId:unit.originalUnitId,
-        laststate:unit.stateInitialized===true||Object.keys(unit.state).length||Object.keys(unit.stateClocks).length?formatOriginalUnitStateReport(unit.state):null,
-        responses:withAttachments(unit).parts.map(p=>({...p})).sort((a,b)=>compare(a.id,b.id))});
-    }
-    for(const stored of family.units)findUnit(stored,stored.unitName);
-    for(const legacy of family.legacyUnits){const parent=byRun.get(legacy.testRunId);if(!parent||!findUnit(parent.run,legacy.unitName))throw unavailable();}
-    rows.sort((a,b)=>compareOriginalResponseReportRows(a,b,compare));
-    return {type:'response',rows};
+  if (input.type === 'response') return projectAnswers(input, family, byRun, findUnit);
+  if (input.type === 'log') return projectLogs(input, family, byRun, findUnit);
+  return projectReviews(family, byRun, findUnit);
+}
+
+type ParentsByRun = ReadonlyMap<string, OriginalReportParent>;
+type FindUnit = (run: OriginalUnitScope, name: string) => OriginalReportStoredUnit | undefined;
+
+function projectAnswers(input: OriginalReportRequest, family: OriginalReportFamily, byRun: ParentsByRun,
+  findUnit: FindUnit): OriginalWorkspaceReportSnapshot {
+  assertOriginalReportRowCount(family.units.length);
+  const compare=createOriginalReportTextComparator(),rows:OriginalResponseReportRecord[]=[];
+  const withAttachments=originalAttachmentHistoryProjector(input,family.attachmentFiles??[],family.testNumbers);
+  for(const stored of family.units){
+    const parent=byRun.get(stored.testRunId);if(!parent)throw unavailable();
+    const unit=ownedUnit(parent,stored) as OriginalNativeUnit;assertOriginalUnitRecord(unit);
+    if (unit.unknownHistory) throw unavailable();
+    const state = nativeReportState(unit);
+    if (state === undefined) throw unavailable();
+    rows.push({...identity(parent),unitname:unit.unitName,originalUnitId:unit.originalUnitId,
+      ...nativeReportAnswer(withAttachments(unit), state, compare)});
   }
-  const unitsFor=(parent:OriginalReportParent,name:string):UnitIdentity=>{
-    const stored=findUnit(parent.run,name);if(!stored)throw unavailable();return ownedUnit(parent,stored);
-  };
-  if(input.type==='log'){
-    assertOriginalReportRowCount(family.logs.length);
-    const logs=input.archive?family.logs.filter(isOriginalReportLog):family.logs;
-    const rows:OriginalLogReportRecord[]=[];
-    for(const log of [...logs.filter(l=>l.unitKey!==null),...logs.filter(l=>l.unitKey===null)]){
-      const parent=byRun.get(log.testRunId);if(!parent||!inScope(parent.run,log)||log.participantSessionId!==parent.run.participantSessionId||
-        !isOriginalReportLog(log)||
-        !Number.isInteger(log.timestamp)||!Number.isSafeInteger(log.timestamp)&&log.originalClientTimestamp===undefined)throw unavailable();
-      exactParticipantTestLogTimestamp(log);
-      const stored=log.unitKey===null?undefined:findUnit(parent.run,log.unitKey);
-      if(log.unitKey!==null&&!stored){
-        // Older rewrites could save a Unit log before the Unit existed. Such
-        // rows carry an empty originalUnitId and fall outside Source's join.
-        if(log.originalUnitId===''&&log.participantTestLogId.startsWith(originalUnitLogIdPrefix))continue;
-        throw unavailable();
-      }
-      const unit=stored&&ownedUnit(parent,stored);
-      rows.push({...identity(parent),unitname:unit?.unitName??'',originalUnitId:unit?.originalUnitId??'',timestamp:log.timestamp,
-        ...(log.originalClientTimestamp===undefined?{}:{originalClientTimestamp:log.originalClientTimestamp}),logentry:formatOriginalParticipantLogEntry(log)});
+  for(const stored of family.units)findUnit(stored,stored.unitName);
+  for(const legacy of family.legacyUnits){const parent=byRun.get(legacy.testRunId);if(!parent||!findUnit(parent.run,legacy.unitName))throw unavailable();}
+  rows.sort((a,b)=>compareOriginalResponseReportRows(a,b,compare));
+  return {type:'response',rows};
+}
+
+function projectLogs(input: OriginalReportRequest, family: OriginalReportFamily, byRun: ParentsByRun,
+  findUnit: FindUnit): OriginalWorkspaceReportSnapshot {
+  assertOriginalReportRowCount(family.logs.length);
+  const logs=input.archive?family.logs.filter(isOriginalReportLog):family.logs;
+  const rows:OriginalLogReportRecord[]=[];
+  for(const log of [...logs.filter(l=>l.unitKey!==null),...logs.filter(l=>l.unitKey===null)]){
+    const parent=byRun.get(log.testRunId);if(!parent||!inScope(parent.run,log)||log.participantSessionId!==parent.run.participantSessionId||
+      !isOriginalReportLog(log)||
+      !Number.isInteger(log.timestamp)||!Number.isSafeInteger(log.timestamp)&&log.originalClientTimestamp===undefined)throw unavailable();
+    exactParticipantTestLogTimestamp(log);
+    const stored=log.unitKey===null?undefined:findUnit(parent.run,log.unitKey);
+    if(log.unitKey!==null&&!stored){
+      // Older rewrites could save a Unit log before the Unit existed. Such
+      // rows carry an empty originalUnitId and fall outside Source's join.
+      if(log.originalUnitId===''&&log.participantTestLogId.startsWith(originalUnitLogIdPrefix))continue;
+      throw unavailable();
     }
-    return {type:'log',rows};
+    const unit=stored&&ownedUnit(parent,stored);
+    rows.push({...identity(parent),unitname:unit?.unitName??'',originalUnitId:unit?.originalUnitId??'',timestamp:log.timestamp,
+      ...(log.originalClientTimestamp===undefined?{}:{originalClientTimestamp:log.originalClientTimestamp}),logentry:formatOriginalParticipantLogEntry(log)});
   }
+  return {type:'log',rows};
+}
+
+function projectReviews(family: OriginalReportFamily, byRun: ParentsByRun, findUnit: FindUnit): OriginalWorkspaceReportSnapshot {
   assertOriginalReportRowCount(family.reviews.length);
   const known=new Set(family.reviews.map(r=>r.reviewId));
   if(family.legacyReviews.some(r=>!known.has(r.reviewId)))throw unavailable();
