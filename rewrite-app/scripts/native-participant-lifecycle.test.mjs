@@ -2721,3 +2721,23 @@ test('adaptive variables accept equivalent IQB JSON formatting and escaped ident
     finish();
   }
 });
+
+test('navigation starts an ordered Test-state save before the next mount without flushing answers', () => {
+  const {controller, calls, capturedTestStates, requests, finish} = nativeBuffers();
+  try {
+    controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'A');
+    assert.equal(calls.length, 0);
+    controller.bufferClosed$.next('departure');
+    controller.addToTestStateBuffer('FOCUS', 'HAS');
+    controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'B');
+    controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'B');
+    controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'A');
+    assert.deepEqual(calls.map(([kind, patch]) => [kind, patch.state.map(row => row.content)]),
+      [['testState', ['A']], ['testState', ['HAS', 'B']], ['testState', ['A']]]);
+    assert.deepEqual(calls.flatMap(([, patch]) => patch.state), capturedTestStates.flat());
+    assert.equal(controller.pendingSaves.size, 3);
+    requests.testState.next(null);
+    requests.testState.complete();
+    assert.equal(controller.pendingSaves.size, 0);
+  } finally { finish(); }
+});
