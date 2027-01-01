@@ -201,7 +201,6 @@ export class TestControllerService implements ErrorDialogController {
   });
 
   private readonly bufferClosed$ = new Subject<string>();
-  private readonly unitChanged$ = new Subject<string>();
   private readonly unitDataPartsBuffer$ = new Subject<UnitDataParts>();
   private readonly unitStateBuffer$ = new Subject<UnitStateUpdate>();
   private readonly testStateBuffer$ = new Subject<TestStateUpdate>();
@@ -300,9 +299,7 @@ export class TestControllerService implements ErrorDialogController {
     const factory = () => {
       const closer$ = merge(
         timer(Number(this.booklet?.config[configSetting] || 100000)).pipe(map(() => configSetting + ':' + ++this.nextFlushId)),
-        configSetting === 'test_state_buffer_time'
-          ? merge(this.bufferClosed$, this.unitChanged$)
-          : this.bufferClosed$
+        this.bufferClosed$
       ).pipe(take(1),share());
       // the calling site 'bufferWhen' doesn't expose what caused the close. Forwarding the closing value
       // into closingId$ lets withLatestFrom(closingId$) in each buffer pipe
@@ -368,7 +365,6 @@ export class TestControllerService implements ErrorDialogController {
     if (this.testState[key] === content) return;
     const state=[{ key, content, timeStamp: Date.now() }];
     if(this.testMode.saveResponses)this.nativeHttp.captureTestState(state);
-    const moving = key === 'CURRENT_UNIT_ID' && this.testState.CURRENT_UNIT_ID !== undefined;
     this.testState[key] = content;
     this.testStateBuffer$.next(<TestStateUpdate>{
       testId: this.testId,
@@ -376,10 +372,6 @@ export class TestControllerService implements ErrorDialogController {
       state,
       periodicTimerCheckpoint: periodicTimerCheckpoint && key === 'TESTLETS_TIMELEFT'
     });
-    // Departure flushes describe the previous Unit. Dispatch the new position
-    // before its player mounts, using the normal ordered journal and receipts.
-    // Leave the initial load and both Unit buffers on their original timers.
-    if (moving && this.testMode.saveResponses) this.unitChanged$.next('navigation:' + ++this.nextFlushId);
   }
 
   destroySubscription(name: string): void {

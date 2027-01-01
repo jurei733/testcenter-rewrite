@@ -2722,16 +2722,24 @@ test('adaptive variables accept equivalent IQB JSON formatting and escaped ident
   }
 });
 
-test('navigation starts an ordered Test-state save before the next mount without flushing answers', () => {
+test('the existing Player ready barrier sends each changed position once with the captured state', async t => {
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']});
   const {controller, calls, capturedTestStates, requests, finish} = nativeBuffers();
+  const ready = async () => {
+    const close = controller.closeAllBuffers('handleReadyNotification', 'closed');
+    t.mock.timers.tick(1);
+    await close;
+  };
   try {
     controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'A');
-    assert.equal(calls.length, 0);
-    controller.bufferClosed$.next('departure');
+    await ready();
     controller.addToTestStateBuffer('FOCUS', 'HAS');
     controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'B');
     controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'B');
+    assert.equal(calls.length, 1, 'position changes do not force an additional synchronous request');
+    await ready();
     controller.addToTestStateBuffer('CURRENT_UNIT_ID', 'A');
+    await ready();
     assert.deepEqual(calls.map(([kind, patch]) => [kind, patch.state.map(row => row.content)]),
       [['testState', ['A']], ['testState', ['HAS', 'B']], ['testState', ['A']]]);
     assert.deepEqual(calls.flatMap(([, patch]) => patch.state), capturedTestStates.flat());
