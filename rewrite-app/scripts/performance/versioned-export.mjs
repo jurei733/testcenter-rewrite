@@ -8,10 +8,24 @@ export const versionedHeader = 'tenantKey,workspaceKey,loginKey,groupKey,partici
 
 // This synthetic fixture has only single-line CSV rows. The order depends on fresh
 // session IDs, so test that order locally and compare the payloads across installations.
-export function checkVersionedCsv(bytes, key, expected) {
+export function sessionOwners(items, expected) {
+  const owners = new Map(), runs = new Set(), codes = new Set();
+  for (const {participantSession: person, latestTestRun: run} of items) {
+    const {participantSessionId: id, participantCode: code} = person;
+    assert.ok(id && !owners.has(id) && expected.has(code) && !codes.has(code), 'Unexpected participant');
+    assert.ok(run?.testRunId && !runs.has(run.testRunId) && run.participantSessionId === id, 'Invalid test run');
+    codes.add(code);
+    runs.add(run.testRunId);
+    owners.set(id, {code, run: run.testRunId});
+  }
+  assert.equal(owners.size, expected.size, 'Incomplete participant list');
+  return owners;
+}
+
+export function checkVersionedCsv(bytes, key, expected, owners) {
   const [columns, ...lines] = bytes.toString().trimEnd().split('\n');
   assert.equal(columns, versionedHeader);
-  const seen = new Set(), values = new Set(expected.values());
+  const seen = new Set();
   const stable = [];
   let previous;
   for (const line of lines) {
@@ -31,14 +45,18 @@ export function checkVersionedCsv(bytes, key, expected) {
     previous = session;
     assert.deepEqual([booklet, unit], [bookletName, 'UNIT.SAMPLE']);
     const {unitState} = JSON.parse(response);
-    const [{id, value, status: state}] = JSON.parse(unitState.dataParts.a);
+    const fieldsInPart = JSON.parse(unitState.dataParts.a);
+    assert.equal(fieldsInPart.length, 1);
+    const [{id, value, status: state}] = fieldsInPart;
     assert.deepEqual([id, state], ['text', 'VALUE_CHANGED']);
-    assert.ok(values.has(value) && !seen.has(value), 'Missing or repeated answer');
-    seen.add(value);
-    stable.push([booklet, unit, response, status, ...fields.slice(11)]);
+    const owner = owners.get(session);
+    assert.ok(owner && owner.run === run && !seen.has(owner.code), 'Wrong session or test run');
+    assert.equal(value, expected.get(owner.code), 'Wrong answer for participant ' + owner.code);
+    seen.add(owner.code);
+    stable.push([owner.code, booklet, unit, response, status, ...fields.slice(11)]);
   }
   assert.equal(seen.size, expected.size, 'Missing response');
-  return sha256(Buffer.from(JSON.stringify(stable.sort((a, b) => a[2].localeCompare(b[2])))));
+  return sha256(Buffer.from(JSON.stringify(stable.sort((a, b) => a[0].localeCompare(b[0])))));
 }
 
 export async function versionedExport(api, expected) {
@@ -48,14 +66,20 @@ export async function versionedExport(api, expected) {
   const {items} = (await request(api, 'GET', workspaces, sessionToken)).json();
   assert.equal(items.length, 1);
   const {workspaceKey} = items[0];
-  const base = workspaces + '/' + encodeURIComponent(workspaceKey) + '/exports/responses.csv';
+  const scope = workspaces + '/' + encodeURIComponent(workspaceKey);
+  // One run per participant in this fixture. Read ownership independently before timing.
+  const items = api.sessionOwners ? await api.sessionOwners() :
+    (await request(api, 'GET', scope + '/participant-sessions?limit=500&groupKey=' +
+      encodeURIComponent(group), sessionToken)).json().items;
+  const owners = sessionOwners(items, expected);
+  const base = scope + '/exports/responses.csv';
   let first;
   return async method => {
     const body = method === 'POST' ? {groupKeys: [group]} : undefined;
     const url = body ? base : base + '?limit=50000';
     const {metrics, result} = await measure(api,
       () => request(api, method, url, sessionToken, body, 200, 'text/csv'));
-    const digest = checkVersionedCsv(result.bytes, workspaceKey, expected);
+    const digest = checkVersionedCsv(result.bytes, workspaceKey, expected, owners);
     first ??= result.bytes;
     assert.ok(first.equals(result.bytes), 'Response download changed between calls or selections');
     return {metrics: {...metrics, bytes: result.bytes.length}, digest};

@@ -211,6 +211,7 @@ async function verify(mode, fixture, admin) {
   }
 
   const firstStored = await checkStoredResponse(fixture, id, first, units.get(first), expected);
+  await checkStoredResponse(fixture, id, second, units.get(second), null);
   assert.equal(await drainUnitWrites(fixture.server, mode + '-stored'), sequence, 'Unit changed during storage check');
 
   // Read the same test through a fresh login, without the previous browser's local journal.

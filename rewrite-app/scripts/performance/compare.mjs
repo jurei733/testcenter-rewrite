@@ -59,6 +59,11 @@ for (const size of sizes) {
         const data = prepare();
         for (const side of sequence) sides[side] = await operation(apis[side], data, index);
         for (const field of ['digest', 'answers', 'count']) assert.deepEqual(sides[1][field], sides[0][field], key + ' ' + field);
+        if (name === 'monitor') {
+          const [left, right] = sides.map(side => side.snapshot);
+          for (const [actor, row] of left) assert.deepEqual(right.get(actor), row, 'Monitor mismatch for ' + actor);
+          for (const side of sides) delete side.snapshot;
+        }
         const row = {key, index, sequence, sides};
         records.push(row);
         await appendFile(join(output, 'pairs.jsonl'), JSON.stringify(row) + '\n');

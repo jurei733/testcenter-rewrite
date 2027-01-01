@@ -36,10 +36,15 @@ export async function checkStoredResponse(fixture, id, first, exported, expected
   assert.equal(unit.unitName, first);
   const byId = Object.fromEntries(unit.parts.map(part => [part.id, part.content]));
   assert.equal(Object.keys(byId).length, unit.parts.length);
-  const parts = exported?.responses ?? [];
+  assert.ok(exported, 'Stored unit missing from export');
+  const parts = exported.responses;
+  const hasState = unit.stateInitialized === true || Object.keys(unit.state).length || Object.keys(unit.stateClocks).length;
+  if (hasState) assert.deepEqual(JSON.parse(exported.laststate), unit.state, 'Stored state differs from export');
+  else assert.equal(exported.laststate, null);
+  const ordered = rows => rows.map(({id, content, ts, responseType}) => ({id, content, ts, responseType}))
+    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   assert.equal(new Set(parts.map(part => part.id)).size, parts.length);
-  assert.deepEqual(byId, Object.fromEntries(parts.map(part => [part.id, part.content])),
-    'Stored answer differs from CSV and JSON');
+  assert.deepEqual(ordered(parts), ordered(unit.parts), 'Stored answer differs from CSV and JSON');
   if (expected === null) assert.ok(!byId.answers?.includes('VALUE_CHANGED'));
   else assert.ok(byId.answers, 'Missing confirmed answer part');
   return 'present';

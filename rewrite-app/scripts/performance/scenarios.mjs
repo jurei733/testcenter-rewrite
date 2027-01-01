@@ -127,13 +127,22 @@ export async function browserSession(api, code, browser) {
     await field('var1').waitFor({state: 'visible'});
     const nextMs = await fromClick();
     await delay(350);
+    const restored = page.waitForResponse(item => item.request().method() === 'PATCH' &&
+      /\/test\/\d+\/state$/.test(item.url()) && item.request().postDataJSON().some(
+        entry => entry.key === 'CURRENT_UNIT_ID' && entry.content === 'UNIT.SAMPLE'));
+    void restored.catch(() => {}); // Navigation itself may fail before the receipt.
     await page.locator('[data-cy="unit-navigation-backward"]').click();
     await input.waitFor({state: 'attached'});
     const backMs = await fromClick();
     assert.equal(await input.inputValue(), value);
     const {bytes, blockedMs} = await browserLoad(page);
+    const sessionMs = performance.now() - start;
+    // Keep teardown out of the interaction timings. Immediate close has its own test.
+    const receipt = await restored;
+    assert.equal(receipt.status(), 200);
+    assert.equal(await receipt.finished(), null);
     return {code, value, coldMs, loginMs, startMs, pageMs, saveMs, nextMs, backMs, putMs: responseEnd - requestStart,
-      requests, writes, reads, bytes, blockedMs, queueMs, sessionMs: performance.now() - start};
+      requests, writes, reads, bytes, blockedMs, queueMs, sessionMs};
   } finally {await context.close();}
 }
 
@@ -224,6 +233,27 @@ export async function browserMonitor(api, browser) {
   } finally {await page.close();}
 }
 
+// Compare the entire stable row outside the timing window. Local identifiers may
+// differ across installations, but a Test and its participant must be unambiguous.
+export function monitorSnapshot(rows) {
+  const tests = new Set(), people = new Map(), actors = new Map(), snapshot = new Map();
+  assert.ok(rows.length, 'Empty monitor');
+  for (const {timestamp, testId, personId, ...row} of rows) {
+    assert.ok(Number.isFinite(timestamp) && testId && personId && row.loginName && row.code);
+    assert.ok(!tests.has(testId), 'Duplicate monitor test');
+    tests.add(testId);
+    const actor = JSON.stringify([row.groupName, row.loginName, row.code, row.nameSuffix]);
+    const key = JSON.stringify([actor, row.bookletName]);
+    assert.ok(!snapshot.has(key), 'Duplicate monitor participant and booklet');
+    if (people.has(personId)) assert.equal(people.get(personId), actor);
+    if (actors.has(actor)) assert.equal(actors.get(actor), personId);
+    people.set(personId, actor);
+    actors.set(actor, personId);
+    snapshot.set(key, row);
+  }
+  return snapshot;
+}
+
 export async function monitorSession(api) {
   const {token} = (await request(api, 'PUT', '/session/login', null, {name: 'lab-test-group-monitor', password: login.password})).json();
   const path = '/monitor/group/' + group;
@@ -231,7 +261,6 @@ export async function monitorSession(api) {
   return async () => {
     const {metrics, result} = await measure(api, () => request(api, 'GET', path + '/test-sessions', token));
     const rows = result.json();
-    assert.ok(rows.length && rows.every(row => Object.hasOwn(row, 'loginName') && Object.hasOwn(row, 'code')));
-    return {metrics: {...metrics, bytes: result.bytes.length}, count: rows.length};
+    return {metrics: {...metrics, bytes: result.bytes.length}, count: rows.length, snapshot: monitorSnapshot(rows)};
   };
 }

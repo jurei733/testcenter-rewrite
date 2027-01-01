@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {order, summarize} from './performance/analysis.mjs';
-import {checkVersionedCsv, versionedHeader} from './performance/versioned-export.mjs';
+import {checkVersionedCsv, sessionOwners, versionedHeader} from './performance/versioned-export.mjs';
+import {monitorSnapshot} from './performance/scenarios.mjs';
 import {verifyTargets, group, login, bookletName} from './performance/fixture.mjs';
 
 const records = (count, latency) => Array.from({length: count + 2}, (_, n) => {
   const ms = 100 + (n % 11);
   const values = [ms, latency(ms, n)];
-  return {key: '11/http', index: n - 2, sides: values.map(ms => ({metrics: {ms, sessionsPerSecond: 1000 / ms}}))};
+  return {key: '11/http', index: n - 2, sides: values.map(ms => {
+    const session = {startMs: 1, saveMs: 2, updateMs: 3, sessionMs: ms};
+    return {metrics: {ms, sessionsPerSecond: 1000 / ms, ...session}, timings: [session]};
+  })};
 });
 
 test('balanced blocks and bootstrap keep samples paired and expose a deliberate delay', () => {
@@ -51,20 +55,54 @@ test('versioned CSV enforces local order, independent random IDs and complete un
       JSON.stringify({unitState: {dataParts: {a}}}), 'created', '2026-01-01', '', '', group, '']
       .map(value => '"' + value.replaceAll('"', '""') + '"').join(',');
   };
-  const csv = (...rows) => checkVersionedCsv(Buffer.from([versionedHeader, ...rows].join('\n')), 'ws', expected);
+  const owners = (...ids) => sessionOwners(ids.map((id, i) => ({
+    participantSession: {participantSessionId: id, participantCode: String(100 + i)},
+    latestTestRun: {participantSessionId: id, testRunId: 'run-' + id}
+  })), expected);
+  const csv = (...rows) => checkVersionedCsv(Buffer.from([versionedHeader, ...rows].join('\n')), 'ws', expected, owners('a', 'b'));
   const a = row('a', expected.get('100')), b = row('b', expected.get('101'));
-  assert.equal(csv(a, b), csv(b, row('c', expected.get('100'))));
-  assert.throws(() => csv(b, a), /session order/);
+  const other = Buffer.from([versionedHeader, b, row('c', expected.get('100'))].join('\n'));
+  assert.equal(csv(a, b), checkVersionedCsv(other, 'ws', expected, owners('c', 'b')));
+  assert.throws(() => csv(row('a', 'B'), row('b', expected.get('100'))), /Wrong answer/);
+  assert.throws(() => csv(a, b.replace('run-b', 'run-a')), /Wrong session/);
+  assert.throws(() => csv(a, a), /session order/);
   assert.throws(() => csv(a), /Missing response/);
-  assert.throws(() => csv(a, row('b', expected.get('100'))), /repeated answer/);
+  assert.throws(() => csv(a, row('b', expected.get('100'))), /Wrong answer/);
 });
 
 test('a missing export, duplicate participant or changed value invalidates the run', () => {
   const expected = new Map([['100', 'saved']]);
   const row = {groupname: group, loginname: login.name, bookletname: bookletName, code: '100',
-    unitname: 'UNIT.SAMPLE', responses: [{id: 'a', content: '[{"value":"saved","status":"VALUE_CHANGED"}]'}]};
+    unitname: 'UNIT.SAMPLE', responses: [{id: 'answers', content: '[{"id":"required-text-field","value":"saved","status":"VALUE_CHANGED"}]'}]};
   assert.equal(verifyTargets([row], expected).size, 1);
+  const wrong = structuredClone(row);
+  wrong.responses[0].content = wrong.responses[0].content.replace('required-text-field', 'other');
+  assert.throws(() => verifyTargets([wrong], expected), /Missing confirmed/);
   assert.throws(() => verifyTargets([], expected), /Missing export/);
   assert.throws(() => verifyTargets([row, row], expected), /Duplicate target/);
   assert.throws(() => verifyTargets([row], new Map([['100', 'newer']])), /Missing confirmed/);
+});
+
+test('all pairs missing the same time and extra writes in a single session fail the comparison', () => {
+  const one = {coldMs: 1, loginMs: 1, startMs: 1, pageMs: 1, saveMs: 1, nextMs: 1, backMs: 1, putMs: 1,
+    queueMs: 1, sessionMs: 1, requests: 138, writes: 2, reads: 1, bytes: 42, blockedMs: 0};
+  const key = '11/browser-2';
+  const pairs = [-2, -1, 0].map(index => ({key, index, sides: [0, 1].map(() => ({
+    metrics: {...one, ms: 1, sessionsPerSecond: 2}, timings: [{...one}, {...one}]
+  }))}));
+  const check = () => summarize(pairs, {[key]: 1});
+  check();
+  pairs[2].sides[1].timings[1].writes++;
+  assert.throws(check, /response writes/);
+  for (const pair of pairs) for (const side of pair.sides) delete side.metrics.putMs;
+  assert.throws(check, /putMs/);
+});
+
+test('monitor rows compare by participant, booklet and state, ignoring only local IDs and time', () => {
+  const a = {timestamp: 1, loginName: 'a', testId: 1, personId: 1, code: '100', bookletName, unitName: 'first'};
+  const b = {...a, code: '101', personId: 2, testId: 2};
+  const before = monitorSnapshot([a, b]);
+  assert.deepEqual(before, monitorSnapshot([b, {...a, testId: 3, personId: 4, timestamp: 2}]));
+  assert.throws(() => monitorSnapshot([a, {...b, code: '100'}]), /Duplicate/);
+  assert.notDeepEqual(before, monitorSnapshot([a, {...b, unitName: 'second'}]));
 });

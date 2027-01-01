@@ -168,7 +168,18 @@ export async function withLab(roots, run) {
           return new Map(rows.map(row => [row.file_name, row.digest]));
         } finally {await db.end();}
       }
-      services.push(Object.assign(api, {side, snapshot, reclaim, storedDigests}));
+      // Include warmups even for the 500-session run (above the roster API limit).
+      async function sessionOwners() {
+        const db = new Client({connectionString: url(side)});
+        await db.connect();
+        try {
+          const {rows} = await db.query('SELECT participant_code, participant_session_id, test_run_id ' +
+            'FROM test_runs JOIN participant_sessions USING (participant_session_id)');
+          return rows.map(({participant_code: participantCode, participant_session_id: participantSessionId, test_run_id: testRunId}) =>
+            ({participantSession: {participantCode, participantSessionId}, latestTestRun: {participantSessionId, testRunId}}));
+        } finally {await db.end();}
+      }
+      services.push(Object.assign(api, {side, snapshot, reclaim, storedDigests, sessionOwners}));
     }
     const [cores, memory, server, architecture] = JSON.parse(docker('info', '--format',
       '[{{.NCPU}},{{.MemTotal}},{{json .ServerVersion}},{{json .Architecture}}]'));

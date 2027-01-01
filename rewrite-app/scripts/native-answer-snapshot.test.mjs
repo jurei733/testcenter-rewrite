@@ -18,11 +18,11 @@ async function fixture(t) {
     CREATE TABLE original_native_units (test_run_id text, unit_name text, unit_json text);
     INSERT INTO original_test_numbers VALUES (1, 'test');`);
   return {
-    add(name, parts) {
+    add(name, parts, state = {}) {
       db.prepare('INSERT INTO original_native_units VALUES (?,?,?)')
-        .run('test', name, JSON.stringify({unitName: name, parts}));
+        .run('test', name, JSON.stringify({unitName: name, parts, state, stateClocks: {}}));
     },
-    check: (row, value, id = 1) => checkStoredResponse({sqliteFile}, id, 'first', row, value)
+    check: (row, value, id = 1) => checkStoredResponse({sqliteFile}, id, 'first', row && {laststate: null, ...row}, value)
   };
 }
 
@@ -51,4 +51,19 @@ test('an untouched answer cannot contain a changed value even if both exports ag
   const responses = [{id: 'answers', content: '[{"status":"VALUE_CHANGED"}]'}];
   add('first', responses);
   await assert.rejects(check({responses}, null));
+});
+
+test('state-only rows, answer types and timestamps must match even without a browser receipt', async t => {
+  const {check, add} = await fixture(t);
+  const state = {PLAYER: 'RUNNING'};
+  add('first', [], state);
+  await assert.rejects(check(undefined, null), /missing from export/);
+  await assert.rejects(check({responses: [], laststate: '{}'}, null), /state differs/);
+  await check({responses: [], laststate: JSON.stringify(state)}, null);
+  const other = await fixture(t);
+  const part = {id: 'answers', content: '[]', ts: 4, responseType: 'iqb'};
+  other.add('first', [part]);
+  for (const patch of [{ts: 5}, {responseType: 'other'}]) {
+    await assert.rejects(other.check({responses: [{...part, ...patch}]}, null), /differs/);
+  }
 });

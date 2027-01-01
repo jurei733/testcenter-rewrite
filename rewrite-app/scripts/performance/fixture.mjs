@@ -136,9 +136,14 @@ export function verifyTargets(rows, expected) {
     assert.equal(row.bookletname, bookletName);
     assert.ok(!targets.has(row.code), 'Duplicate target');
     const value = expected.get(row.code);
-    assert.ok(value && row.responses.some(part => {
+    const http = value === 'Antwort Ω ' + row.code + '-1';
+    const partId = http ? 'a' : 'answers';
+    const fieldId = http ? 'text' : 'required-text-field';
+    const parts = row.responses.filter(part => part.id === partId);
+    assert.ok(value && parts.length === 1 && parts.some(part => {
       const fields = JSON.parse(part.content);
-      return Array.isArray(fields) && fields.some(field => field.value === value && field.status === 'VALUE_CHANGED');
+      const target = fields.filter(field => field.id === fieldId);
+      return target.length === 1 && target[0].value === value && target[0].status === 'VALUE_CHANGED';
     }),
     'Missing confirmed value for ' + row.code);
     targets.set(row.code, row.responses.map(part => [part.id, part.content]));

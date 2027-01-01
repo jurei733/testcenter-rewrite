@@ -32,6 +32,41 @@ function interval(pairs, tail) {
 
 const diagnostics = new Set(['cpuMs', 'busyMs', 'blockedMs', 'loopMaxMs', 'loopP99Ms']);
 
+const http = ['startMs', 'saveMs', 'updateMs', 'sessionMs'];
+const browser = ['coldMs', 'loginMs', 'startMs', 'pageMs', 'saveMs', 'nextMs', 'backMs', 'putMs',
+  'queueMs', 'sessionMs', 'requests', 'writes', 'reads', 'bytes', 'blockedMs'];
+const scenarios = {
+  import: ['uploadMs', 'catalogMs'],
+  'monitor-web': ['descendingMs', 'clearMs', 'ascendingMs', 'requests', 'sortRequests', 'bytes', 'blockedMs'],
+  monitor: ['bytes'], csv: ['bytes'], json: ['bytes'], 'v1-get': ['bytes'], 'v1-post': ['bytes'],
+  'csv-after-overview': ['bytes'], 'json-after-overview': ['bytes']
+};
+
+function checkSample(key, {metrics, timings}) {
+  const name = key.split('/')[1];
+  const session = /^(browser|http|instrumented)(?:-(\d+))?$/.exec(name);
+  const fields = session ? session[1] === 'http' ? http : browser : scenarios[name];
+  assert.ok(fields, 'Unknown scenario ' + key);
+  const required = (row, names) => {
+    for (const field of names) assert.ok(Number.isFinite(row[field]), 'Incomplete metrics for ' + key + '/' + field);
+  };
+  required(metrics, ['ms', ...fields]);
+  if (!session) return;
+  if (session[1] !== 'instrumented') required(metrics, ['sessionsPerSecond']);
+  assert.equal(timings?.length, Number(session[2] ?? 1), 'Missing individual timing ' + key);
+  for (const row of timings) {
+    required(row, fields);
+    if (fields === browser) {
+      // One answer and one automatic response in the second Unit. Polls vary independently.
+      assert.equal(row.writes, 2, 'Unexpected response writes ' + key);
+      assert.equal(row.reads, 1, 'Unexpected unit reads ' + key);
+    }
+  }
+  for (const field of fields) {
+    assert.equal(metrics[field], Math.max(...timings.map(row => row[field])), 'Inconsistent group ' + key + '/' + field);
+  }
+}
+
 export function summarize(records, plan) {
   const groups = new Map();
   const signatures = new Map();
@@ -39,6 +74,7 @@ export function summarize(records, plan) {
     assert.ok(Object.hasOwn(plan, key) && index >= -2 && index < plan[key] && Number.isInteger(index));
     const metrics = sides.map(side => side.metrics);
     assert.equal(sides.length, 2);
+    for (const side of sides) checkSample(key, side);
     if (!signatures.has(key)) signatures.set(key, Object.keys(metrics[0]).sort());
     for (const row of metrics) assert.deepEqual(Object.keys(row).sort(), signatures.get(key), 'Incomplete metrics for ' + key);
     for (const row of metrics) {
