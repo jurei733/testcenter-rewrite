@@ -37,7 +37,8 @@ const browser = ['coldMs', 'loginMs', 'startMs', 'pageMs', 'saveMs', 'nextMs', '
   'queueMs', 'sessionMs', 'requests', 'writes', 'reads', 'bytes', 'blockedMs'];
 const instrumented = [...browser, 'visibleStartMs', 'visibleLoginMs', 'visiblePageMs', 'visibleNextMs',
   'visibleBackMs', 'verifiedAnswer', 'untilClickMs', 'testReplyMs', 'scriptMs', 'confirmedMs', 'openingScripts'];
-const sessionFields = {http, browser, instrumented};
+const write = ['putMs'];
+const sessionFields = {http, browser, instrumented, write};
 const scenarios = {
   import: ['uploadMs', 'catalogMs'],
   'monitor-web': ['descendingMs', 'clearMs', 'ascendingMs', 'requests', 'sortRequests', 'bytes', 'blockedMs'],
@@ -47,7 +48,7 @@ const scenarios = {
 
 function checkSample(key, {metrics, timings}) {
   const name = key.split('/')[1];
-  const session = /^(browser|http|instrumented)(?:-(\d+))?$/.exec(name);
+  const session = /^(browser|http|instrumented|write)(?:-(\d+))?$/.exec(name);
   const fields = session ? sessionFields[session[1]] : scenarios[name];
   assert.ok(fields, 'Unknown scenario ' + key);
   const required = (row, names) => {
@@ -55,12 +56,13 @@ function checkSample(key, {metrics, timings}) {
   };
   required(metrics, ['ms', ...fields]);
   if (!session) return;
-  if (session[1] !== 'instrumented') required(metrics, ['sessionsPerSecond']);
+  if (fields === write) required(metrics, ['calls', 'rows', 'sqlExecMs']);
+  if (fields === http || fields === browser) required(metrics, ['sessionsPerSecond']);
   assert.equal(timings?.length, Number(session[2] ?? 1), 'Missing individual timing ' + key);
   for (const row of timings) {
     required(row, fields);
     if (fields === instrumented) assert.equal(row.verifiedAnswer, 1, 'Unverified answer ' + key);
-    if (fields !== http) {
+    if (fields === browser || fields === instrumented) {
       // One answer and one automatic response in the second Unit. Polls vary independently.
       assert.equal(row.writes, 2, 'Unexpected response writes ' + key);
       assert.equal(row.reads, 1, 'Unexpected unit reads ' + key);

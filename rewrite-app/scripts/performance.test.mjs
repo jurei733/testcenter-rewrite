@@ -111,3 +111,17 @@ test('monitor rows compare by participant, booklet and state, ignoring only loca
   assert.throws(() => monitorSnapshot([a, {...b, code: '100'}]), /Duplicate/);
   assert.notDeepEqual(before, monitorSnapshot([a, {...b, unitName: 'second'}]));
 });
+
+test('paired writes require SQL observations and the slowest of both sessions', () => {
+  const key = '11/write-2';
+  const pairs = [-2, -1, 0].map(index => ({key, index, sides: [0, 1].map(() => ({
+    metrics: {ms: 5, putMs: 4, calls: 10, rows: 8, sqlExecMs: 2}, timings: [{putMs: 4}, {putMs: 3}]
+  }))}));
+  const check = () => summarize(pairs, {[key]: 1});
+  check();
+  pairs[2].sides[0].timings[1].putMs = 7;
+  assert.throws(check, /Inconsistent group/);
+  pairs[2].sides[0].timings[1].putMs = 3;
+  for (const pair of pairs) for (const side of pair.sides) delete side.metrics.sqlExecMs;
+  assert.throws(check, /sqlExecMs/);
+});
