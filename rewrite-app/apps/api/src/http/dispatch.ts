@@ -47,8 +47,6 @@ export async function dispatch(
       request,
       runtime.config.maxParticipantProgressJsonBodyBytes
     );
-  const readApplicationSettingsRequestJsonBody = <T>(): Promise<T> =>
-    readJsonBody<T>(request, MAX_APPLICATION_SETTINGS_JSON_BODY_BYTES);
   const readOptionalRequestJsonBody = <T>(): Promise<T | null> =>
     readOptionalJsonBody<T>(request, runtime.config.maxJsonBodyBytes);
   const userAgentHeader = request.headers["user-agent"];
@@ -57,23 +55,7 @@ export async function dispatch(
     : userAgentHeader ?? null;
 
   if (await handleSupportRoutes(http, runtime, readRequestJsonBody)) return;
-  if (await handleApplicationSettingsHttp(http)) return;
-
-  if (await handleApplicationAssetHttp(http)) return;
-
-  if (await handleSystemCheckAccessHttp({ ...http, runtime })) return;
-
-  if (await handleAdminBootstrapHttp({ ...http, readRequestJsonBody })) return;
-
-  if (await handleApplicationChangesHttp({
-      ...http,
-      readApplicationSettingsRequestJsonBody,
-      readOptionalRequestJsonBody
-    })) return;
-
-  if (await handleAdminSessionsHttp({ ...http, runtime, readRequestJsonBody })) return;
-
-  if (await handleAdminDirectoryHttp({ ...http, readRequestJsonBody, readOptionalRequestJsonBody })) return;
+  if (await handleAdminRoutes(http, runtime, readRequestJsonBody, readOptionalRequestJsonBody)) return;
 
   if (await rejectOperatorAccess(runtime, request, response, pathname, resultExport)) return;
   if (await handleWorkspaceRoutes(http, runtime, readRequestJsonBody, readSourcePackageRequestJsonBody)) return;
@@ -115,4 +97,27 @@ export async function dispatch(
 
   runtime.metrics.errorCounts.routeNotFound += 1;
   sendError(response, 404, "route_not_found", `No route matches '${pathname}'.`);
+}
+
+// These handlers perform their own authorization before the operator gate.
+async function handleAdminRoutes(
+  http: HttpRequest & { services: FirstSliceServices },
+  runtime: ApiRuntime,
+  readRequestJsonBody: <T>() => Promise<T>,
+  readOptionalRequestJsonBody: <T>() => Promise<T | null>
+): Promise<boolean> {
+  const readApplicationSettingsRequestJsonBody = <T>(): Promise<T> =>
+    readJsonBody<T>(http.request, MAX_APPLICATION_SETTINGS_JSON_BODY_BYTES);
+  if (await handleApplicationSettingsHttp(http)) return true;
+  if (await handleApplicationAssetHttp(http)) return true;
+  if (await handleSystemCheckAccessHttp({ ...http, runtime })) return true;
+  if (await handleAdminBootstrapHttp({ ...http, readRequestJsonBody })) return true;
+  if (await handleApplicationChangesHttp({
+      ...http,
+      readApplicationSettingsRequestJsonBody,
+      readOptionalRequestJsonBody
+    })) return true;
+  if (await handleAdminSessionsHttp({ ...http, runtime, readRequestJsonBody })) return true;
+  if (await handleAdminDirectoryHttp({ ...http, readRequestJsonBody, readOptionalRequestJsonBody })) return true;
+  return false;
 }

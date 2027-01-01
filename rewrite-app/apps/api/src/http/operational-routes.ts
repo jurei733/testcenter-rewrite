@@ -12,8 +12,7 @@ import { endResponse, securityHeaders, sendError, sendJson } from "./responses.j
 import {
   type GetRuntimeConfigResponse,
   type GetRuntimeDiagnosticsResponse,
-  productionApiRoutes,
-  adminPasswordPolicy
+  productionApiRoutes
 } from "@testcenter-rewrite-app/contracts";
 import { type ServerResponse } from "node:http";
 

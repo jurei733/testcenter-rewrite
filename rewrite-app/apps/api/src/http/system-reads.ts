@@ -14,8 +14,7 @@ import { type HttpRequest } from "./request.js";
 import { endResponse, securityHeaders, sendError, sendJson } from "./responses.js";
 import {
   type GetSystemTimeResponse,
-  productionApiRoutes,
-  adminPasswordPolicy
+  productionApiRoutes
 } from "@testcenter-rewrite-app/contracts";
 
 export async function handleSystemReads(

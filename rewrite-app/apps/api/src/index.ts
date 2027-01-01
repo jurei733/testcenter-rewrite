@@ -10,7 +10,6 @@ import { runtimeErrorDetails } from "./runtime-error-details.js";
 import { incrementCounter, recordRouteLatency, recordRuntimeOperationalEvent } from "./runtime-metrics.js";
 import { productionApiRoutes } from "@testcenter-rewrite-app/contracts";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { URL } from "node:url";
 

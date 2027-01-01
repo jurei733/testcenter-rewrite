@@ -4,7 +4,6 @@ import { recordRuntimeOperationalEvent } from "../runtime-metrics.js";
 import { isFirstSliceError } from "./application-error.js";
 import { RequestBodyTooLargeError, ClientRequestAbortedError, InvalidMultipartBodyError } from "./request-body.js";
 import { sendError } from "./responses.js";
-import { once } from "node:events";
 import { type IncomingMessage, type ServerResponse } from "node:http";
 
 export function handleRequestFailure(

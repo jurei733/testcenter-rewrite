@@ -44,31 +44,39 @@ export async function handleOriginalRoutes(
   options: ProductionApiServerOptions, broadcaster?: NativeBroadcaster
 ): Promise<boolean> {
   const { services, metrics, config: { systemCheckMedia } } = runtime;
+  const header = (name: string, value: string) => response.setHeader(name, value);
+  const propagateError = (error: unknown) =>
+    error instanceof ClientRequestAbortedError || error instanceof RequestBodyTooLargeError;
+  const raw = (status: number, text: string, contentType: string) => {
+    response.writeHead(status, { ...securityHeaders, "content-type": contentType });
+    endResponse(response, text);
+  };
+
   if(await handleOriginalAssetHttp({request,pathname,services,
     emptyAssignmentsAsObject: runtime.config.originalUiVersion === '19.2',
     readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,true),readBuffer:limit=>readRequestBuffer(request,limit),
-    propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
+    propagateError,
     reportError:receipt=>{if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
       logStructured(receipt.statusCode>=500?'error':'info','native_asset_error',{requestId,route:originalAssetRouteLabel(request.method??'',pathname),...receipt});},
-    header:(name,value)=>response.setHeader(name,value),
-    raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);},
+    header,
+    raw,
     binary:(status,bytes,headers)=>{response.writeHead(status,{...securityHeaders,...headers});endResponse(response,bytes);}}))return true;
   if(await handleOriginalAdminHttp({request,pathname,services,clean:()=>broadcaster?.clean(),reportError:receipt=>{
     if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
     logStructured(receipt.statusCode>=500?'error':'info','native_administration_error',{requestId,route:originalAdminRouteLabel(request.method??'',pathname),...receipt});
   },readBody:decode=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,true,decode),
     readSettingsBody: () => readJsonBody<unknown>(request, MAX_APPLICATION_SETTINGS_JSON_BODY_BYTES, true),
-    propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
-    header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return true;
+    propagateError,
+    header,raw}))return true;
   if(await handleOriginalSystemCheckHttp({request,pathname,services,media:runtime.config.systemCheckMedia,readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,false),
-    propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
+    propagateError,
     reportError:receipt=>{if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
       logStructured(receipt.statusCode>=500?'error':'info','native_system_check_error',{requestId,route:originalSystemCheckRouteLabel(request.method??'',pathname),...receipt});},
-    header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return true;
+    header,raw}))return true;
   if(await handleOriginalWorkspaceHttp({request,pathname,searchParams:url.searchParams,services,readBody:decode=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,false,decode),
     readUpload:()=>readRequestBuffer(request,runtime.config.maxSourcePackageJsonBodyBytes),
-    propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
-    header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);},
+    propagateError,
+    header,raw,
     download:(body,fileName,mediaType)=>sendAsset(response,200,mediaType,body,{
       'content-disposition':buildAttachmentContentDisposition(fileName,true),'cache-control':'private, no-store',
       'content-length':String(body.byteLength)
@@ -89,7 +97,7 @@ export async function handleOriginalRoutes(
         'content-length': String(body.byteLength)
       });
     },
-    header: (name, value) => response.setHeader(name, value),
+    header,
     json: (status, text) => {response.writeHead(status, {...securityHeaders, 'content-type': 'application/json'}); endResponse(response, text);},
     binary: (mediaType, body, inline, fileName) => sendAsset(response, 200, mediaType, body, {
       'content-disposition': buildAttachmentContentDisposition(fileName).replace(/^attachment;/, inline ? 'inline;' : 'attachment;'),
@@ -105,17 +113,17 @@ export async function handleOriginalRoutes(
     const ticket = await broadcaster.issue(target, credential, modernMonitor);
     if (ticket && !response.destroyed && !response.headersSent) response.setHeader('SubscribeToken', ticket);
   } : undefined;
-  if (await handleOriginalMonitorHttp({request,requestId,pathname,searchParams:url.searchParams,services,subscribe,modernMonitor,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
+  if (await handleOriginalMonitorHttp({request,requestId,pathname,searchParams:url.searchParams,services,subscribe,modernMonitor,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header,
     timeZone: runtime.config.participantAccessTimeZone,
     raw:(status,text,contentType)=>{response.writeHead(status,{'content-type':contentType});response.end(text);}})) return true;
   if(await handleOriginalReviewHttp({request,pathname,services,
-    propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
+    propagateError,
     reportError:receipt=>{
       if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
       logStructured(receipt.statusCode>=500?'error':'info','native_review_error',{requestId,...receipt,method:request.method,path:originalReviewRouteLabel('',pathname)?.trim()??'/test/:testId/review'});
     },
     readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),
-    header:(name,value)=>response.setHeader(name,value),
+    header,
     raw:(status,text,contentType)=>{
       response.writeHead(status,contentType ? {...securityHeaders,'content-type':contentType} : securityHeaders);
       endResponse(response,text);
@@ -124,9 +132,9 @@ export async function handleOriginalRoutes(
     timeZone: runtime.config.participantAccessTimeZone,
     reason: text => {response.statusMessage=text;},
     readBody: nativeTestBodyReader(request, pathname, runtime.config),
-    header: (name, value) => response.setHeader(name, value),
+    header,
     send: (status, value) => sendJson(response, status, value),
-    raw: (status, text, contentType) => {response.writeHead(status, {...securityHeaders, "content-type": contentType}); endResponse(response,text);},
+    raw,
     // Only successfully capability-authorized native Resource bytes reach this
     // callback. Opaque Verona players fetch and frame them without cookies.
     binary: (bytes, contentType) => {
@@ -154,7 +162,7 @@ export async function handleOriginalRoutes(
   if (await handleOriginalSessionHttp({request, pathname, services, proof: runtime.originalSessionProof,
     includeAdminLoginMode: runtime.config.originalUiVersion === '19.2',
     timeZone: runtime.config.participantAccessTimeZone, createErrorId: options.originalSessionErrorId,
-    propagateError: error => error instanceof ClientRequestAbortedError || error instanceof RequestBodyTooLargeError,
+    propagateError,
     reportError: receipt => {
       if (receipt.errorCode === 'internal_error') metrics.errorCounts.internal += 1;
       else metrics.errorCounts.firstSlice += 1;
@@ -162,8 +170,8 @@ export async function handleOriginalRoutes(
       logStructured(receipt.statusCode >= 500 ? 'error' : 'info', 'native_session_error',
         {requestId, method, path: pathname, ...receipt});
     },
-    readBody: () => readJsonBody<unknown>(request, runtime.config.maxJsonBodyBytes), header: (name, value) => response.setHeader(name, value),
-    raw: (status, text, contentType) => {response.writeHead(status, {...securityHeaders, "content-type": contentType}); endResponse(response,text);},
+    readBody: () => readJsonBody<unknown>(request, runtime.config.maxJsonBodyBytes), header,
+    raw,
     send: (status, value) => {
       if (status === 205) {
         response.writeHead(205, {...securityHeaders, "content-type": "text/html; charset=UTF-8", "content-length": "0"});

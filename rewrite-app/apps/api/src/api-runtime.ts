@@ -224,6 +224,162 @@ export type ProductionApiServerOptions = {
   originalSessionErrorId?: () => string;
   decorateRepository?: (repository: FirstSliceRepository) => FirstSliceRepository;
 };
+function adminPasswordSettings() {
+  const adminPasswordMinimumLength = parsePositiveIntegerEnvironmentValue(
+    "FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH",
+    adminPasswordPolicy.minimumLength
+  );
+  if (adminPasswordMinimumLength > adminPasswordPolicy.maximumLength) {
+    throw new Error(
+      `FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH must be between 1 and ${adminPasswordPolicy.maximumLength}.`
+    );
+  }
+  const adminPasswordPattern =
+    process.env.FIRST_SLICE_ADMIN_PASSWORD_PATTERN ??
+    adminPasswordPolicy.pattern;
+  if (
+    adminPasswordPattern.length < 1 ||
+    adminPasswordPattern.length > 1_024
+  ) {
+    throw new Error(
+      "FIRST_SLICE_ADMIN_PASSWORD_PATTERN must contain between 1 and 1024 characters."
+    );
+  }
+  try {
+    new RegExp(adminPasswordPattern);
+  } catch {
+    throw new Error(
+      "FIRST_SLICE_ADMIN_PASSWORD_PATTERN must be a valid JavaScript regular expression."
+    );
+  }
+  const configuredAdminPasswordPolicy = {
+    minimumLength: adminPasswordMinimumLength,
+    maximumLength: adminPasswordPolicy.maximumLength,
+    pattern: adminPasswordPattern
+  };
+  return configuredAdminPasswordPolicy;
+}
+
+function proofSettings() {
+  const proofOfWorkEnabledScopes = parseProofOfWorkScopes();
+  const proofOfWorkCurrentSecret = validateProofOfWorkSecret(
+    "FIRST_SLICE_PROOF_OF_WORK_SECRET",
+    process.env.FIRST_SLICE_PROOF_OF_WORK_SECRET
+  );
+  const proofOfWorkPreviousSecret = validateProofOfWorkSecret(
+    "FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET",
+    process.env.FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET
+  );
+  if (proofOfWorkEnabledScopes.length > 0 && !proofOfWorkCurrentSecret) {
+    throw new Error(
+      "FIRST_SLICE_PROOF_OF_WORK_SECRET is required when proof-of-work scopes are enabled."
+    );
+  }
+  if (proofOfWorkPreviousSecret && !proofOfWorkCurrentSecret) {
+    throw new Error(
+      "FIRST_SLICE_PROOF_OF_WORK_SECRET is required when FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET is configured."
+    );
+  }
+  if (
+    proofOfWorkCurrentSecret &&
+    proofOfWorkPreviousSecret === proofOfWorkCurrentSecret
+  ) {
+    throw new Error(
+      "FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET must differ from FIRST_SLICE_PROOF_OF_WORK_SECRET."
+    );
+  }
+  const proofOfWorkMaxNumber = parsePositiveIntegerEnvironmentValue(
+    "FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER",
+    DEFAULT_PROOF_OF_WORK_MAX_NUMBER
+  );
+  if (proofOfWorkMaxNumber > MAXIMUM_PROOF_OF_WORK_MAX_NUMBER) {
+    throw new Error(
+      `FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER must be between 1 and ${MAXIMUM_PROOF_OF_WORK_MAX_NUMBER}.`
+    );
+  }
+  const proofOfWorkTtlMs = parsePositiveIntegerEnvironmentValue(
+    "FIRST_SLICE_PROOF_OF_WORK_TTL_MS",
+    DEFAULT_PROOF_OF_WORK_TTL_MS
+  );
+  if (
+    proofOfWorkTtlMs < MINIMUM_PROOF_OF_WORK_TTL_MS ||
+    proofOfWorkTtlMs > MAXIMUM_PROOF_OF_WORK_TTL_MS
+  ) {
+    throw new Error(
+      `FIRST_SLICE_PROOF_OF_WORK_TTL_MS must be between ${MINIMUM_PROOF_OF_WORK_TTL_MS} and ${MAXIMUM_PROOF_OF_WORK_TTL_MS}.`
+    );
+  }
+  return {
+    enabledScopes: proofOfWorkEnabledScopes,
+    maxNumber: proofOfWorkMaxNumber,
+    ttlMs: proofOfWorkTtlMs,
+    currentSecret: proofOfWorkCurrentSecret,
+    previousSecret: proofOfWorkPreviousSecret
+  };
+}
+
+async function bootstrapSettings(
+  requireLoginPassword: boolean,
+  configuredAdminPasswordPolicy: ReturnType<typeof adminPasswordSettings>
+) {
+  const demoBootstrapEnabled = parseBooleanEnvironmentFlag(
+    "FIRST_SLICE_BOOTSTRAP_DEMO",
+    false
+  );
+  if (requireLoginPassword && demoBootstrapEnabled) {
+    throw new Error(
+      "REQUIRE_LOGIN_PASSWORD cannot be combined with FIRST_SLICE_BOOTSTRAP_DEMO: the demo login is passwordless."
+    );
+  }
+  const bootstrapAdmin = await readBootstrapAdminConfig();
+  if (demoBootstrapEnabled && bootstrapAdmin) {
+    throw new Error(
+      "FIRST_SLICE_BOOTSTRAP_DEMO cannot be combined with secret-file administrator bootstrap."
+    );
+  }
+  if (bootstrapAdmin) {
+    const bootstrapPasswordViolation = getAdminPasswordPolicyViolation(
+      bootstrapAdmin.password,
+      configuredAdminPasswordPolicy
+    );
+    if (bootstrapPasswordViolation) {
+      throw new Error(
+        `Bootstrap administrator password violates the configured ${bootstrapPasswordViolation.replaceAll("_", " ")} policy.`
+      );
+    }
+  }
+  return { bootstrapAdmin, demoBootstrapEnabled };
+}
+
+function bugReportSettings() {
+  const bugReportGithubRepository =
+    process.env.BUG_REPORT_GITHUB_REPOSITORY?.trim() || null;
+  const bugReportGithubToken = process.env.BUG_REPORT_GITHUB_TOKEN?.trim() || null;
+  if (
+    bugReportGithubRepository &&
+    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(bugReportGithubRepository)
+  ) {
+    throw new Error(
+      "BUG_REPORT_GITHUB_REPOSITORY must use the 'owner/repository' format."
+    );
+  }
+  return { bugReportGithubRepository, bugReportGithubToken };
+}
+
+async function xmlSettings() {
+  const xmlSchemaProfile = process.env.FIRST_SLICE_XML_SCHEMA_PROFILE?.trim() || "original-19";
+  if (!["original-19", "legacy-compatibility"].includes(xmlSchemaProfile)) {
+    throw Error("FIRST_SLICE_XML_SCHEMA_PROFILE must be original-19 or legacy-compatibility.");
+  }
+  const originalXmlSchemaValidator = xmlSchemaProfile === "original-19"
+    ? await prepareOriginalXmlSchemaValidator(
+        resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || ".data/original-xml-schemas"),
+        parseBooleanEnvironmentFlag("FIRST_SLICE_XML_SCHEMA_DOWNLOAD", true)
+      )
+    : undefined;
+  return { xmlSchemaProfile: xmlSchemaProfile as XmlSchemaProfile, originalXmlSchemaValidator };
+}
+
 export const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
   const requestLifecycle = createRequestLifecycle();
   const store = resolveStoreKind();
@@ -280,86 +436,8 @@ export const createApiRuntime = async (options: ProductionApiServerOptions = {})
     "FIRST_SLICE_ADMIN_LOGIN_FAILURE_WINDOW_MS",
     DEFAULT_ADMIN_LOGIN_FAILURE_WINDOW_MS
   );
-  const adminPasswordMinimumLength = parsePositiveIntegerEnvironmentValue(
-    "FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH",
-    adminPasswordPolicy.minimumLength
-  );
-  if (adminPasswordMinimumLength > adminPasswordPolicy.maximumLength) {
-    throw new Error(
-      `FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH must be between 1 and ${adminPasswordPolicy.maximumLength}.`
-    );
-  }
-  const adminPasswordPattern =
-    process.env.FIRST_SLICE_ADMIN_PASSWORD_PATTERN ??
-    adminPasswordPolicy.pattern;
-  if (
-    adminPasswordPattern.length < 1 ||
-    adminPasswordPattern.length > 1_024
-  ) {
-    throw new Error(
-      "FIRST_SLICE_ADMIN_PASSWORD_PATTERN must contain between 1 and 1024 characters."
-    );
-  }
-  try {
-    new RegExp(adminPasswordPattern);
-  } catch {
-    throw new Error(
-      "FIRST_SLICE_ADMIN_PASSWORD_PATTERN must be a valid JavaScript regular expression."
-    );
-  }
-  const configuredAdminPasswordPolicy = {
-    minimumLength: adminPasswordMinimumLength,
-    maximumLength: adminPasswordPolicy.maximumLength,
-    pattern: adminPasswordPattern
-  };
-  const proofOfWorkEnabledScopes = parseProofOfWorkScopes();
-  const proofOfWorkCurrentSecret = validateProofOfWorkSecret(
-    "FIRST_SLICE_PROOF_OF_WORK_SECRET",
-    process.env.FIRST_SLICE_PROOF_OF_WORK_SECRET
-  );
-  const proofOfWorkPreviousSecret = validateProofOfWorkSecret(
-    "FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET",
-    process.env.FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET
-  );
-  if (proofOfWorkEnabledScopes.length > 0 && !proofOfWorkCurrentSecret) {
-    throw new Error(
-      "FIRST_SLICE_PROOF_OF_WORK_SECRET is required when proof-of-work scopes are enabled."
-    );
-  }
-  if (proofOfWorkPreviousSecret && !proofOfWorkCurrentSecret) {
-    throw new Error(
-      "FIRST_SLICE_PROOF_OF_WORK_SECRET is required when FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET is configured."
-    );
-  }
-  if (
-    proofOfWorkCurrentSecret &&
-    proofOfWorkPreviousSecret === proofOfWorkCurrentSecret
-  ) {
-    throw new Error(
-      "FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET must differ from FIRST_SLICE_PROOF_OF_WORK_SECRET."
-    );
-  }
-  const proofOfWorkMaxNumber = parsePositiveIntegerEnvironmentValue(
-    "FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER",
-    DEFAULT_PROOF_OF_WORK_MAX_NUMBER
-  );
-  if (proofOfWorkMaxNumber > MAXIMUM_PROOF_OF_WORK_MAX_NUMBER) {
-    throw new Error(
-      `FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER must be between 1 and ${MAXIMUM_PROOF_OF_WORK_MAX_NUMBER}.`
-    );
-  }
-  const proofOfWorkTtlMs = parsePositiveIntegerEnvironmentValue(
-    "FIRST_SLICE_PROOF_OF_WORK_TTL_MS",
-    DEFAULT_PROOF_OF_WORK_TTL_MS
-  );
-  if (
-    proofOfWorkTtlMs < MINIMUM_PROOF_OF_WORK_TTL_MS ||
-    proofOfWorkTtlMs > MAXIMUM_PROOF_OF_WORK_TTL_MS
-  ) {
-    throw new Error(
-      `FIRST_SLICE_PROOF_OF_WORK_TTL_MS must be between ${MINIMUM_PROOF_OF_WORK_TTL_MS} and ${MAXIMUM_PROOF_OF_WORK_TTL_MS}.`
-    );
-  }
+  const configuredAdminPasswordPolicy = adminPasswordSettings();
+  const proof = proofSettings();
   const participantLoginMaxFailures = parsePositiveIntegerEnvironmentValue(
     "FIRST_SLICE_PARTICIPANT_LOGIN_MAX_FAILURES",
     DEFAULT_PARTICIPANT_LOGIN_MAX_FAILURES
@@ -374,67 +452,14 @@ export const createApiRuntime = async (options: ProductionApiServerOptions = {})
     "REQUIRE_LOGIN_PASSWORD",
     false
   );
-  const demoBootstrapEnabled = parseBooleanEnvironmentFlag(
-    "FIRST_SLICE_BOOTSTRAP_DEMO",
-    false
-  );
-  if (requireLoginPassword && demoBootstrapEnabled) {
-    throw new Error(
-      "REQUIRE_LOGIN_PASSWORD cannot be combined with FIRST_SLICE_BOOTSTRAP_DEMO: the demo login is passwordless."
-    );
-  }
-  const bootstrapAdmin = await readBootstrapAdminConfig();
-  if (demoBootstrapEnabled && bootstrapAdmin) {
-    throw new Error(
-      "FIRST_SLICE_BOOTSTRAP_DEMO cannot be combined with secret-file administrator bootstrap."
-    );
-  }
-  if (bootstrapAdmin) {
-    const bootstrapPasswordViolation = getAdminPasswordPolicyViolation(
-      bootstrapAdmin.password,
-      configuredAdminPasswordPolicy
-    );
-    if (bootstrapPasswordViolation) {
-      throw new Error(
-        `Bootstrap administrator password violates the configured ${bootstrapPasswordViolation.replaceAll("_", " ")} policy.`
-      );
-    }
-  }
-  const bugReportGithubRepository =
-    process.env.BUG_REPORT_GITHUB_REPOSITORY?.trim() || null;
-  const bugReportGithubToken = process.env.BUG_REPORT_GITHUB_TOKEN?.trim() || null;
-  if (
-    bugReportGithubRepository &&
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(bugReportGithubRepository)
-  ) {
-    throw new Error(
-      "BUG_REPORT_GITHUB_REPOSITORY must use the 'owner/repository' format."
-    );
-  }
-  const xmlSchemaProfile = process.env.FIRST_SLICE_XML_SCHEMA_PROFILE?.trim() || "original-19";
-  if (!["original-19", "legacy-compatibility"].includes(xmlSchemaProfile)) {
-    throw Error("FIRST_SLICE_XML_SCHEMA_PROFILE must be original-19 or legacy-compatibility.");
-  }
-  const originalXmlSchemaValidator = xmlSchemaProfile === "original-19"
-    ? await prepareOriginalXmlSchemaValidator(
-        resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || ".data/original-xml-schemas"),
-        parseBooleanEnvironmentFlag("FIRST_SLICE_XML_SCHEMA_DOWNLOAD", true)
-      )
-    : undefined;
+  const { bootstrapAdmin, demoBootstrapEnabled } = await bootstrapSettings(requireLoginPassword, configuredAdminPasswordPolicy);
+  const { bugReportGithubRepository, bugReportGithubToken } = bugReportSettings();
+  const { xmlSchemaProfile, originalXmlSchemaValidator } = await xmlSettings();
   const recentOperationalEvents: RuntimeOperationalEvent[] = [];
   const repositoryConfig = await createRepositoryFromEnvironment({ recentOperationalEvents });
   const repository = options.decorateRepository?.(repositoryConfig.repository) ?? repositoryConfig.repository;
-  const proofOfWork = new ProofOfWorkManager(repository, {
-    enabledScopes: proofOfWorkEnabledScopes,
-    maxNumber: proofOfWorkMaxNumber,
-    ttlMs: proofOfWorkTtlMs,
-    currentSecret: proofOfWorkCurrentSecret,
-    previousSecret: proofOfWorkPreviousSecret
-  });
-  const originalSessionProof = new OriginalSessionProof(repository, {
-    enabledScopes: proofOfWorkEnabledScopes, maxNumber: proofOfWorkMaxNumber, ttlMs: proofOfWorkTtlMs,
-    currentSecret: proofOfWorkCurrentSecret, previousSecret: proofOfWorkPreviousSecret, maxJsonBodyBytes
-  });
+  const proofOfWork = new ProofOfWorkManager(repository, proof);
+  const originalSessionProof = new OriginalSessionProof(repository, { ...proof, maxJsonBodyBytes });
   const services = createFirstSliceServices({
     repository,
     adminLoginMaxFailures,
@@ -445,7 +470,7 @@ export const createApiRuntime = async (options: ProductionApiServerOptions = {})
     participantLoginFailureWindowMs,
     requireLoginPassword,
     originalUiVersion,
-    xmlSchemaProfile: xmlSchemaProfile as XmlSchemaProfile,
+    xmlSchemaProfile,
     originalXmlSchemaValidator
   });
 
@@ -544,7 +569,7 @@ export const createApiRuntime = async (options: ProductionApiServerOptions = {})
       },
       participantAccessTimeZone,
       xmlSchema: {
-        profile: xmlSchemaProfile as XmlSchemaProfile,
+        profile: xmlSchemaProfile,
         validatedByXsd: xmlSchemaProfile === "original-19",
         supportedVersions: originalXmlSchemaVersions,
         supportedMajorRanges: originalXmlSchemaPolicy
