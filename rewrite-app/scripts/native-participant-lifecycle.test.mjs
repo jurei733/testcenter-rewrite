@@ -1482,7 +1482,13 @@ test('the initial native capture frame is mounted sandboxed and revealed only on
    const frame={contentWindow:f.source,style:{visibility:''},srcdoc:'',isConnected:false,
     setAttribute:(name,value)=>{attrs[name]=value;},remove(){this.isConnected=false;}};
    Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:name=>{assert.equal(name,'iframe');return frame;}}});
-   f.host.iFrameHostElement={nativeElement:{appendChild:node=>{assert.equal(node,frame);node.isConnected=true;}}};
+   f.host.iFrameHostElement={nativeElement:{appendChild:node=>{
+    assert.equal(node,frame);
+    assert.equal(attrs.srcdoc,'<main>Capture</main>');
+    assert.equal(attrs.referrerpolicy,'no-referrer');
+    assert.doesNotMatch(attrs.sandbox,/allow-same-origin/u);
+    node.isConnected=true;
+   }}};
    f.host.prepareIframe({html:'<main>Capture</main>',restoresAuthoredPageIds:false});
    assert.equal(attrs.srcdoc,'<main>Capture</main>');
    assert.match(attrs.sandbox,/allow-scripts/u);assert.doesNotMatch(attrs.sandbox,/allow-same-origin/u);
