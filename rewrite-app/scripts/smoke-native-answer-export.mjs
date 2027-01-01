@@ -97,9 +97,9 @@ async function closeAndVerifyRetry(context, server, path) {
   }
 }
 
-async function drainUnitWrites(server, tag, closing = false) {
+async function drainUnitWrites(server, tag, quietMs = 0) {
   const events = on(server, 'message', {signal: AbortSignal.timeout(20000)});
-  server.send({nativeDrainUnits: tag, closing});
+  server.send({nativeDrainUnits: tag, quietMs});
   for await (const [message] of events) {
     if (message.nativeUnitDrained === tag) return message.unitSequence;
   }
@@ -186,7 +186,10 @@ async function verify(mode, fixture, admin) {
   if (expected) assert.ok(writes.some(event => event.unit === first && event.kind === 'response' &&
     event.status === 201 && event.revision === (mode === 'confirmed' ? 'changed' : 'initial')));
   // Two exports are two transactions. Compare the same snapshot and fail if another write races them.
-  const sequence = await drainUnitWrites(fixture.server, mode + '-before', true);
+  // WebKit can deliver a burst of writes from the old tab more than a second
+  // after context.close() resolves. Require silence after the last handler.
+  const quietMs = browser.browserType().name() === 'webkit' ? 2000 : 300;
+  const sequence = await drainUnitWrites(fixture.server, mode + '-before', quietMs);
   const result = await confirmedRows({base, group, ...admin});
   assert.equal(await drainUnitWrites(fixture.server, mode + '-after'), sequence, 'Unit changed during export');
   const own = [...result].filter(([, row]) => row.loginname === user(mode));
@@ -208,6 +211,7 @@ async function verify(mode, fixture, admin) {
   }
 
   const firstStored = await checkStoredResponse(fixture, id, first, units.get(first), expected);
+  assert.equal(await drainUnitWrites(fixture.server, mode + '-stored'), sequence, 'Unit changed during storage check');
 
   // Read the same test through a fresh login, without the previous browser's local journal.
   const page = await browser.newPage();
@@ -221,7 +225,8 @@ async function verify(mode, fixture, admin) {
   } finally {
     await page.close();
   }
-  return {mode, journal, expected, firstStored, databaseChecked: true, reopenedPlayerChecked: true, secondVisible: !heldAtServer && mode !== 'unsent',
+  return {mode, journal, expected, firstStored, quietMs, sequence, databaseChecked: true,
+    reopenedPlayerChecked: true, secondVisible: !heldAtServer && mode !== 'unsent',
     heldAtServer, retryCompletedAtServer: mode === 'retry', writes, rows: own.map(([key, row]) =>
     ({key, unit: row.unitname, state: Boolean(row.laststate), parts: row.responses.map(part => part.id)}))};
 }

@@ -15,14 +15,14 @@ let observeRetryPath;
 // The deliberately held request above the handler cannot commit and is excluded.
 const unitWrites = new Set();
 let unitSequence = 0;
-async function drainUnitWrites(tag, closing) {
-  // A closed page can still dispatch a keepalive write. Observe a quiet
+async function drainUnitWrites(tag, quietMs) {
+  // A closed page can still dispatch writes. Observe a quiet
   // interval after the *last* write, without retrying either export.
   let previous;
   do {
     previous = unitSequence;
     while (unitWrites.size) await Promise.all([...unitWrites]);
-    if (closing) await delay(300);
+    if (quietMs) await delay(quietMs);
   } while (unitWrites.size || unitSequence !== previous);
   process.send?.({nativeUnitDrained: tag, unitSequence});
 }
@@ -86,7 +86,7 @@ server.on('request',(request,response)=>{
   response.once('finish',()=>process.send?.({nativeWsPoll:{phase,path,status:response.statusCode}}));
 });
 process.on('message',message=>{
- if (message?.nativeDrainUnits) void drainUnitWrites(message.nativeDrainUnits, message.closing);
+ if (message?.nativeDrainUnits) void drainUnitWrites(message.nativeDrainUnits, message.quietMs);
  if (message?.nativeStallAnswer) {
   stalledAnswerPath = message.nativeStallAnswer;
   observeRetryPath = message.observeRetry ? stalledAnswerPath : undefined;
